@@ -1,4 +1,4 @@
-import { checkAndRecordRateLimit } from './rateLimit.ts';
+import { checkAndRecordRateLimit } from './rateLimit';
 
 export const ORS_DIRECTIONS_URL =
   'https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson';
