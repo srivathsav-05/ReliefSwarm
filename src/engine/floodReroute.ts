@@ -163,7 +163,9 @@ export async function resolveOnlineFloodReroute(params: {
     coordinates: polygons,
   };
 
-  const requestOrs = async (coordinates: LngLat[]): Promise<{ rateLimited?: boolean; route?: RouteOption }> => {
+  const requestOrs = async (
+    coordinates: LngLat[]
+  ): Promise<{ rateLimited?: boolean; route?: RouteOption }> => {
     const res = await fetch('/api/ors', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

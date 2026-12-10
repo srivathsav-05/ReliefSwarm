@@ -1,8 +1,4 @@
-import type {
-  RegionalSupplier,
-  ReliefOrder,
-  ReliefSite,
-} from '../../types/domain';
+import type { RegionalSupplier, ReliefOrder, ReliefSite } from '../../types/domain';
 import { SUPPLY_ITEMS } from '../../types/domain';
 import { computeSiteValue } from '../cost';
 

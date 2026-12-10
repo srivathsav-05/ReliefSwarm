@@ -1,8 +1,4 @@
-import {
-  INITIAL_SITES,
-  INITIAL_SUPPLIERS,
-  INITIAL_TRUCKS,
-} from '../../data/vijayawada';
+import { INITIAL_SITES, INITIAL_SUPPLIERS, INITIAL_TRUCKS } from '../../data/vijayawada';
 import type {
   RegionalSupplier,
   ReliefSite,

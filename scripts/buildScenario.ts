@@ -10,10 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as turf from '@turf/turf';
-import {
-  computeExposedPopulationEstimate,
-  computeMandalWaveNeedUnits,
-} from '../src/config/demand';
+import { computeExposedPopulationEstimate, computeMandalWaveNeedUnits } from '../src/config/demand';
 import {
   CENSUS_2011_NELLORE_MANDALS,
   NELLORE_FLOOD_SHAPES,
@@ -54,7 +51,10 @@ function readEnvKey(name: string): string {
     .split(/\r?\n/)
     .find((l) => l.startsWith(`${name}=`));
   if (!line) return '';
-  return line.slice(name.length + 1).trim().replace(/^['"]|['"]$/g, '');
+  return line
+    .slice(name.length + 1)
+    .trim()
+    .replace(/^['"]|['"]$/g, '');
 }
 
 const ORS_KEY = readEnvKey('ORS_API_KEY');
@@ -68,7 +68,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function fetchOpenMeteoArchive(lat: number, lng: number): Promise<{
+async function fetchOpenMeteoArchive(
+  lat: number,
+  lng: number
+): Promise<{
   times: string[];
   hourlyRain: number[];
   max24hRain: number;
@@ -90,7 +93,10 @@ async function fetchOpenMeteoArchive(lat: number, lng: number): Promise<{
   return { times, hourlyRain, max24hRain: Number(max24hRain.toFixed(1)) };
 }
 
-async function fetchGloFasDischarge(lat: number, lng: number): Promise<{
+async function fetchGloFasDischarge(
+  lat: number,
+  lng: number
+): Promise<{
   dates: string[];
   values: number[];
   maxDischarge: number;
@@ -144,7 +150,9 @@ async function fetchOsmHospitals(): Promise<OsmHospitalNode[]> {
       return named.slice(0, 3).map((h) => ({ id: h.id, lat: h.lat, lon: h.lng, name: h.name }));
     }
   } catch (err) {
-    console.warn(`Overpass fetch warning (${(err as Error).message}), using verified Nellore OSM hospital coordinates.`);
+    console.warn(
+      `Overpass fetch warning (${(err as Error).message}), using verified Nellore OSM hospital coordinates.`
+    );
   }
   // Verified real Nellore hospital coordinates (OpenStreetMap)
   return [
@@ -228,13 +236,20 @@ async function fetchRouteOptions(
 
 async function main() {
   if (district !== 'nellore') {
-    throw new Error(`Unsupported district "${district}". Currently committed Census 2011 dataset supports "nellore".`);
+    throw new Error(
+      `Unsupported district "${district}". Currently committed Census 2011 dataset supports "nellore".`
+    );
   }
 
-  console.log(`Building scenario "${eventId}" for district "${district}" (${START_DATE}..${END_DATE})...`);
+  console.log(
+    `Building scenario "${eventId}" for district "${district}" (${START_DATE}..${END_DATE})...`
+  );
 
   const hospitalsOsm = await fetchOsmHospitals();
-  console.log(`Fetched ${hospitalsOsm.length} OSM hospitals:`, hospitalsOsm.map((h) => h.name));
+  console.log(
+    `Fetched ${hospitalsOsm.length} OSM hospitals:`,
+    hospitalsOsm.map((h) => h.name)
+  );
 
   const weatherPoints: WeatherSnapshot['points'] = [];
   const dischargeTimeline: DischargePoint[] = [];
@@ -429,7 +444,9 @@ async function main() {
       } else if (ORS_KEY) {
         const avoidOpts = await fetchRouteOptions(p.from, p.to, fs).catch(() => []);
         await sleep(1550);
-        const safe = avoidOpts.find((o) => !turf.booleanIntersects(turf.lineString(o.geometry), poly));
+        const safe = avoidOpts.find(
+          (o) => !turf.booleanIntersects(turf.lineString(o.geometry), poly)
+        );
         floodVariants[fs.id][key] = safe ?? 'blocked';
       } else {
         floodVariants[fs.id][key] = 'blocked';
@@ -475,7 +492,8 @@ async function main() {
         source: 'Census of India (Official Mandal Tables)',
         year: '2011',
         tag: 'real',
-        detail: 'Indukurpet (58,543), Kovur (76,598), Buchireddipalem (78,470), Kodavalur (48,820), Muthukur (58,003)',
+        detail:
+          'Indukurpet (58,543), Kovur (76,598), Buchireddipalem (78,470), Kodavalur (48,820), Muthukur (58,003)',
       },
       {
         dataset: 'Hourly Rainfall Timeline',
@@ -519,7 +537,9 @@ async function main() {
   mkdirSync(outDir, { recursive: true });
   const outPath = resolve(outDir, `${eventId}.json`);
   writeFileSync(outPath, JSON.stringify(pack), 'utf8');
-  console.log(`Wrote ${outPath} (${Object.keys(pairs).length} route pairs, ${sites.length} sites, ${requests.length} requests).`);
+  console.log(
+    `Wrote ${outPath} (${Object.keys(pairs).length} route pairs, ${sites.length} sites, ${requests.length} requests).`
+  );
 }
 
 main().catch((err) => {

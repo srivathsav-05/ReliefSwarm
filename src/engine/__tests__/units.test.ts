@@ -126,8 +126,17 @@ describe('Field report intake validation', () => {
   });
 
   it('parses the offline example deterministically with engine-computed quantity', () => {
-    const parsed = parseOrderDeterministic('Singh Nagar shelter, 300 people, urgent water', INITIAL_SITES);
-    expect(parsed).toMatchObject({ siteId: 'site_singhnagar', item: 'Water', peopleCount: 300, urgent: true, quantity: 68 });
+    const parsed = parseOrderDeterministic(
+      'Singh Nagar shelter, 300 people, urgent water',
+      INITIAL_SITES
+    );
+    expect(parsed).toMatchObject({
+      siteId: 'site_singhnagar',
+      item: 'Water',
+      peopleCount: 300,
+      urgent: true,
+      quantity: 68,
+    });
   });
 
   it('rejects AI output with unknown items, non-integer or absurd people counts, or missing fields', () => {

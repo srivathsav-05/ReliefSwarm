@@ -1,8 +1,5 @@
 import * as turf from '@turf/turf';
-import {
-  AUTONOMY_CONFIDENCE_THRESHOLD,
-  LOADING_DURATION_SIM_SEC,
-} from '../../config/weights';
+import { AUTONOMY_CONFIDENCE_THRESHOLD, LOADING_DURATION_SIM_SEC } from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -215,8 +212,7 @@ export function finalizeTruckDispatch(params: {
           .slice(0, 3)
           .map((opt) => opt.alt);
 
-  const secondBestCost =
-    unclaimedAlternatives.length > 0 ? unclaimedAlternatives[0].cost : null;
+  const secondBestCost = unclaimedAlternatives.length > 0 ? unclaimedAlternatives[0].cost : null;
   const plannedQty = item.primaryCandidate.plannedQty;
   const reservedQty = chosenAlt.quantity;
   const stockCertainty = plannedQty > 0 ? Math.min(1, reservedQty / plannedQty) : 1;
@@ -324,10 +320,10 @@ export function finalizeTruckDispatch(params: {
   const advisoryText = gpsDropoutActive
     ? `${item.truck.name} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`
     : item.primaryCandidate.crossesHighRiskZone
-      ? geminiCache?.advisories.high_risk ??
-        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.'
-      : geminiCache?.advisories.low_confidence ??
-        `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`;
+      ? (geminiCache?.advisories.high_risk ??
+        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.')
+      : (geminiCache?.advisories.low_confidence ??
+        `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`);
 
   commanderQueue.push({
     id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,

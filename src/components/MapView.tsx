@@ -134,15 +134,13 @@ export function MapView({
   const [drawMode, setDrawMode] = useState(false);
   const [drawnVertices, setDrawnVertices] = useState<LngLat[]>([]);
 
-  useEffect(() => {
-    if (floodShapes.length > 0 && !floodShapes.some((s) => s.id === previewShapeId)) {
-      setPreviewShapeId(floodShapes[0].id);
-    }
-  }, [floodShapes, previewShapeId]);
+  const activePreviewShapeId = floodShapes.some((s) => s.id === previewShapeId)
+    ? previewShapeId
+    : (floodShapes[0]?.id ?? '');
 
   const previewShape = useMemo(
-    () => floodShapes.find((s) => s.id === previewShapeId) ?? floodShapes[0],
-    [floodShapes, previewShapeId]
+    () => floodShapes.find((s) => s.id === activePreviewShapeId) ?? floodShapes[0],
+    [floodShapes, activePreviewShapeId]
   );
 
   const handleApplyDrawn = () => {
@@ -176,11 +174,7 @@ export function MapView({
         {/* Weather sample points */}
         {weatherReadings.map((wx) => {
           const color =
-            wx.precipitationMm > 10
-              ? '#EF4444'
-              : wx.precipitationMm >= 2
-                ? '#F59E0B'
-                : '#3B82F6';
+            wx.precipitationMm > 10 ? '#EF4444' : wx.precipitationMm >= 2 ? '#F59E0B' : '#3B82F6';
           return (
             <CircleMarker
               key={wx.pointId}
@@ -267,12 +261,7 @@ export function MapView({
             pt[0],
           ]);
           const isToSite = truck.activeLeg.kind === 'to_site';
-          const color =
-            truck.status === 'holding'
-              ? '#FB7185'
-              : isToSite
-                ? '#22D3EE'
-                : '#F59E0B';
+          const color = truck.status === 'holding' ? '#FB7185' : isToSite ? '#22D3EE' : '#F59E0B';
           return (
             <Polyline
               key={`route_${truck.id}`}
@@ -301,7 +290,10 @@ export function MapView({
                 <div className="text-[11px] text-primary font-medium">Regional Supplier</div>
                 <div className="border-t border-outline pt-1 space-y-1">
                   {SUPPLY_ITEMS.map((item) => (
-                    <div key={item} className="flex items-center justify-between font-mono text-[11px]">
+                    <div
+                      key={item}
+                      className="flex items-center justify-between font-mono text-[11px]"
+                    >
                       <span className="text-on-surface-muted">{item}</span>
                       <span className="text-on-surface">
                         {sup.stock[item]} avail ({sup.reserved[item]} reserved)
@@ -351,7 +343,8 @@ export function MapView({
                   )}
                   <div className="flex items-center justify-between text-[11px] text-on-surface-muted">
                     <span>
-                      Pop: {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
+                      Pop: {site.population.toLocaleString()} (
+                      {site.populationSource ?? 'Simulated'})
                     </span>
                     {site.vulnerable && (
                       <span className="text-warning font-medium">Vulnerable</span>
@@ -359,12 +352,16 @@ export function MapView({
                   </div>
                   {site.exposedPopulation !== undefined && (
                     <div className="text-[11px] font-mono text-primary">
-                      Exposed: ~{site.exposedPopulation.toLocaleString()} (estimate, sev {site.severity ?? 1})
+                      Exposed: ~{site.exposedPopulation.toLocaleString()} (estimate, sev{' '}
+                      {site.severity ?? 1})
                     </div>
                   )}
                   <div className="border-t border-outline pt-1 space-y-1">
                     {SUPPLY_ITEMS.map((item) => (
-                      <div key={item} className="flex items-center justify-between font-mono text-[11px]">
+                      <div
+                        key={item}
+                        className="flex items-center justify-between font-mono text-[11px]"
+                      >
                         <span className="text-on-surface-muted">{item}</span>
                         <span className="text-on-surface">
                           Need {site.needs[item]} / Delivered {site.delivered[item]}
@@ -380,11 +377,7 @@ export function MapView({
 
         {/* 6 Moving Trucks */}
         {trucks.map((truck) => (
-          <Marker
-            key={truck.id}
-            position={[truck.lat, truck.lng]}
-            icon={createTruckIcon(truck)}
-          >
+          <Marker key={truck.id} position={[truck.lat, truck.lng]} icon={createTruckIcon(truck)}>
             <Popup>
               <div className="min-w-[200px] space-y-1.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -407,7 +400,10 @@ export function MapView({
                     Cargo (Cap {truck.capacity}):
                   </div>
                   {SUPPLY_ITEMS.map((item) => (
-                    <div key={item} className="flex items-center justify-between font-mono text-[11px]">
+                    <div
+                      key={item}
+                      className="flex items-center justify-between font-mono text-[11px]"
+                    >
                       <span className="text-on-surface-muted">{item}</span>
                       <span className="text-on-surface">{truck.cargo[item]}</span>
                     </div>
@@ -421,7 +417,11 @@ export function MapView({
 
       {/* Inject Flood compact picker overlay */}
       {injectFloodOpen && (
-        <div role="region" aria-label="Inject Flood Zone" className="absolute top-3 right-3 z-[450] w-[310px] bg-surface-panel/95 border border-outline-strong rounded p-grid-2 shadow-xl space-y-2">
+        <div
+          role="region"
+          aria-label="Inject Flood Zone"
+          className="absolute top-3 right-3 z-[450] w-[310px] bg-surface-panel/95 border border-outline-strong rounded p-grid-2 shadow-xl space-y-2"
+        >
           <div className="flex items-center justify-between">
             <span className="font-title text-title-sm text-on-surface">Inject Flood Zone</span>
             <button
@@ -473,34 +473,42 @@ export function MapView({
 
           {!drawMode ? (
             <div className="space-y-1.5">
-              <div role="radiogroup" aria-label="Saved flood shapes" className="space-y-1 max-h-[190px] overflow-y-auto">
+              <div
+                role="radiogroup"
+                aria-label="Saved flood shapes"
+                className="space-y-1 max-h-[190px] overflow-y-auto"
+              >
                 {floodShapes.map((shape) => (
                   <label
                     key={shape.id}
+                    htmlFor={`flood-shape-${shape.id}`}
                     className={`flex items-start gap-2 p-1.5 rounded-sm border cursor-pointer text-xs ${
-                      previewShapeId === shape.id
+                      activePreviewShapeId === shape.id
                         ? 'bg-surface-elevated border-primary'
                         : 'bg-surface border-outline hover:border-outline-strong'
                     }`}
                   >
                     <input
+                      id={`flood-shape-${shape.id}`}
                       type="radio"
                       name="flood-shape"
-                      checked={previewShapeId === shape.id}
+                      checked={activePreviewShapeId === shape.id}
                       onChange={() => setPreviewShapeId(shape.id)}
                       className="mt-0.5 text-primary bg-surface border-outline-strong"
                     />
-                    <div className="min-w-0">
-                      <div className="font-medium text-on-surface truncate">{shape.name}</div>
-                      <div className="text-[11px] text-on-surface-muted">{shape.description}</div>
-                    </div>
+                    <span className="flex-1 min-w-0 block">
+                      {shape.name}
+                      <span className="block text-[11px] text-on-surface-muted font-normal">
+                        {shape.description}
+                      </span>
+                    </span>
                   </label>
                 ))}
               </div>
               <div className="flex items-center gap-1.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => onInjectSavedFlood(previewShapeId)}
+                  onClick={() => onInjectSavedFlood(activePreviewShapeId)}
                   aria-label="Apply selected flood zone"
                   className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md hover:opacity-90"
                 >
@@ -522,7 +530,8 @@ export function MapView({
           ) : (
             <div className="space-y-2 text-xs">
               <p className="text-on-surface-muted">
-                Click 3 or more points on the map to draw a flood polygon (radius clamped to 1.6 km for ORS).
+                Click 3 or more points on the map to draw a flood polygon (radius clamped to 1.6 km
+                for ORS).
               </p>
               <div className="font-mono text-mono-sm text-primary">
                 Vertices selected: {drawnVertices.length}

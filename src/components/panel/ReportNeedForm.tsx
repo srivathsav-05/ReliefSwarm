@@ -139,7 +139,9 @@ export function ReportNeedForm({
             type="button"
             onClick={() => void handleToggleRecordVoice()}
             aria-pressed={recording}
-            aria-label={recording ? 'Stop voice recording' : 'Record Voice (Telugu, Hindi, English)'}
+            aria-label={
+              recording ? 'Stop voice recording' : 'Record Voice (Telugu, Hindi, English)'
+            }
             title="Record Voice (Telugu / Hindi / English)"
             className={`h-8 px-2 rounded-sm border font-label text-label-sm inline-flex items-center gap-1 ${
               recording

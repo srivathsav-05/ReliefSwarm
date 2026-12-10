@@ -1,12 +1,7 @@
 import * as turf from '@turf/turf';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
 import { HAZARD_CLEARANCE_METERS } from '../config/weights';
-import type {
-  ActiveFlood,
-  LngLat,
-  WeatherHazardReading,
-  WeatherSnapshot,
-} from '../types/domain';
+import type { ActiveFlood, LngLat, WeatherHazardReading, WeatherSnapshot } from '../types/domain';
 
 interface BBox {
   minX: number;
@@ -27,7 +22,10 @@ const floodGeomCache = new WeakMap<
 
 const routeFloodEvalCache = new WeakMap<
   LngLat[],
-  Map<string, { intersectsFlood: boolean; intersectingFloodIds: string[]; minDistanceMeters: number }>
+  Map<
+    string,
+    { intersectsFlood: boolean; intersectingFloodIds: string[]; minDistanceMeters: number }
+  >
 >();
 
 const routeWeatherEvalCache = new WeakMap<LngLat[], Map<string, number>>();

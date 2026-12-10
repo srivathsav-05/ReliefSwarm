@@ -123,9 +123,7 @@ describe('Phase 2 Demand config & strict Gemini validation', () => {
     // Cached gemini.json passes validation too
     const geminiCache = geminiCacheData as unknown as GeminiCacheSnapshot;
     const cachedWhy = geminiCache.decisionWhys['site_ggh:Medkits'];
-    expect(validateWhySentence(cachedWhy, [85, 16.5, 0.6, -19.5, 35, 4.5, 0.04, 2.1])).toBe(
-      true
-    );
+    expect(validateWhySentence(cachedWhy, [85, 16.5, 0.6, -19.5, 35, 4.5, 0.04, 2.1])).toBe(true);
   });
 });
 
@@ -164,7 +162,8 @@ describe('Phase 2 Commander Queue & 20s timeout', () => {
     expect(heldTruckBefore.status).toBe('holding');
 
     const otherTruckBefore = state.trucks.find(
-      (t) => t.id !== heldTruckId && (t.status === 'en_route_supplier' || t.status === 'en_route_site')
+      (t) =>
+        t.id !== heldTruckId && (t.status === 'en_route_supplier' || t.status === 'en_route_site')
     );
     const prevLat = otherTruckBefore?.lat;
     const prevLng = otherTruckBefore?.lng;
@@ -314,11 +313,11 @@ describe('Phase 2 5-shape 2-hour flood safety & demoFlood', () => {
       name: 'Benz Total Inundation',
       source: 'drawn',
       polygon: [
-        [80.6530, 16.4965],
-        [80.6600, 16.4965],
-        [80.6600, 16.5025],
-        [80.6530, 16.5025],
-        [80.6530, 16.4965],
+        [80.653, 16.4965],
+        [80.66, 16.4965],
+        [80.66, 16.5025],
+        [80.653, 16.5025],
+        [80.653, 16.4965],
       ],
       createdAtSimSec: state.simTimeSec,
     };

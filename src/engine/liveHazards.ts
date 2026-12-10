@@ -48,8 +48,7 @@ export async function fetchLiveHazardsFeed(params: {
       const arr = Array.isArray(raw) ? raw : [raw];
       weatherReadings = points.map((pt, idx) => {
         const entry = arr[idx] as
-          | { current?: { precipitation?: number; rain?: number } }
-          | undefined;
+          { current?: { precipitation?: number; rain?: number } } | undefined;
         const mm = Number((entry?.current?.rain ?? entry?.current?.precipitation ?? 0).toFixed(2));
         return {
           pointId: pt.id,

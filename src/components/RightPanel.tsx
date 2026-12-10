@@ -1,9 +1,5 @@
 import type { BenchmarkReport } from '../engine/benchmark';
-import type {
-  DischargePoint,
-  ScenarioDataSource,
-  SimulationState,
-} from '../types/domain';
+import type { DischargePoint, ScenarioDataSource, SimulationState } from '../types/domain';
 import { AgentFeed } from './panel/AgentFeed';
 import { BenchmarkPreview } from './panel/BenchmarkPreview';
 import { BenchmarkTab } from './panel/BenchmarkTab';

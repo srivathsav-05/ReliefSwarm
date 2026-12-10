@@ -151,7 +151,8 @@ export async function parseReliefNeedInput(params: {
   const fromCache = (): GeminiParsedOrder | null => {
     const cached = geminiCache?.parsedOrders[key];
     if (!cached) return null;
-    const site = sites.find((s) => s.id === cached.siteId) ?? matchKnownSite(cached.siteName, sites);
+    const site =
+      sites.find((s) => s.id === cached.siteId) ?? matchKnownSite(cached.siteName, sites);
     if (!site) return null;
     const peopleCount =
       typeof cached.peopleCount === 'number' && cached.peopleCount > 0 ? cached.peopleCount : 100;
@@ -231,7 +232,9 @@ export function getCachedOrTemplateWhy(params: {
   const cacheKey = `${chosen.siteId}:${chosen.item}`;
   const cachedWhy = geminiCache?.decisionWhys[cacheKey];
   const stopSuffix =
-    additionalStopsCount > 0 ? ` Added ${additionalStopsCount} follow-on stop(s) on same load.` : '';
+    additionalStopsCount > 0
+      ? ` Added ${additionalStopsCount} follow-on stop(s) on same load.`
+      : '';
 
   const allowedNumbers = [
     chosen.etaMinutes,
@@ -239,12 +242,7 @@ export function getCachedOrTemplateWhy(params: {
     chosen.siteValue,
     chosen.quantity,
     ...(rejected[0]
-      ? [
-          rejected[0].etaMinutes,
-          rejected[0].cost,
-          rejected[0].siteValue,
-          rejected[0].quantity,
-        ]
+      ? [rejected[0].etaMinutes, rejected[0].cost, rejected[0].siteValue, rejected[0].quantity]
       : []),
   ];
 
@@ -360,8 +358,7 @@ export async function parseVoiceOrderInput(params: {
             people?: unknown;
             urgent?: unknown;
           };
-          const matchedSite =
-            typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
+          const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
           const validItem =
             obj.item === 'Water' ||
             obj.item === 'Medkits' ||

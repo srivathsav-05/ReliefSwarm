@@ -3,11 +3,7 @@ import nellorePackData from '../../../public/cache/scenarios/nellore-2023-michau
 import { computeExposedPopulationEstimate } from '../../config/demand';
 import type { ScenarioPack, SimulationState } from '../../types/domain';
 import { runHeadlessBenchmark } from '../benchmark';
-import {
-  createInitialSimulationState,
-  stepSimulation,
-  tickCommanderQueue,
-} from '../simulator';
+import { createInitialSimulationState, stepSimulation, tickCommanderQueue } from '../simulator';
 
 describe('Phase 4 Real Data Layer & Nellore Replay', () => {
   const scenario = nellorePackData as unknown as ScenarioPack;
@@ -68,13 +64,7 @@ describe('Phase 4 Real Data Layer & Nellore Replay', () => {
   });
 
   it('runs headless benchmark cleanly on the Nellore replay scenario', () => {
-    const report = runHeadlessBenchmark(
-      scenario.routes,
-      scenario.weather,
-      3,
-      undefined,
-      scenario
-    );
+    const report = runHeadlessBenchmark(scenario.routes, scenario.weather, 3, undefined, scenario);
     expect(report.runCount).toBe(3);
     expect(report.summaries).toHaveLength(3);
     const swarm = report.summaries.find((s) => s.policy === 'relief_swarm')!;

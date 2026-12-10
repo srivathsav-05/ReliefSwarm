@@ -3,11 +3,7 @@ import routesSnapshotData from '../../../public/cache/routes.json';
 import weatherSnapshotData from '../../../public/cache/weather_2024-08-31.json';
 import type { RouteSnapshot, SimulationState, WeatherSnapshot } from '../../types/domain';
 import { runHeadlessBenchmark } from '../benchmark';
-import {
-  createInitialSimulationState,
-  stepSimulation,
-  tickCommanderQueue,
-} from '../simulator';
+import { createInitialSimulationState, stepSimulation, tickCommanderQueue } from '../simulator';
 
 describe('Golden regression snapshots (pure refactor safety net)', () => {
   const snapshot = routesSnapshotData as unknown as RouteSnapshot;

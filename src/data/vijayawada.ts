@@ -10,7 +10,7 @@ function emptyStock(): StockMap {
   return { Water: 0, Medkits: 0, Food: 0, Blankets: 0 };
 }
 
-export const VIJAYAWADA_CENTER: [number, number] = [16.5200, 80.6480];
+export const VIJAYAWADA_CENTER: [number, number] = [16.52, 80.648];
 
 // 3 Regional Suppliers around Vijayawada.
 // Total stock: Water 640, Medkits 160, Food 520, Blankets 340.
@@ -20,7 +20,7 @@ export const INITIAL_SUPPLIERS: RegionalSupplier[] = [
     id: 'sup_autonagar',
     name: 'Auto Nagar Regional Supplier',
     lat: 16.4985,
-    lng: 80.6780,
+    lng: 80.678,
     initialStock: { Water: 240, Medkits: 70, Food: 200, Blankets: 120 },
     stock: { Water: 240, Medkits: 70, Food: 200, Blankets: 120 },
     reserved: emptyStock(),
@@ -38,7 +38,7 @@ export const INITIAL_SUPPLIERS: RegionalSupplier[] = [
     id: 'sup_gannavaram',
     name: 'Gannavaram Regional Supplier',
     lat: 16.5375,
-    lng: 80.7390,
+    lng: 80.739,
     initialStock: { Water: 180, Medkits: 40, Food: 140, Blankets: 100 },
     stock: { Water: 180, Medkits: 40, Food: 140, Blankets: 100 },
     reserved: emptyStock(),
@@ -118,7 +118,7 @@ export const INITIAL_SITES: ReliefSite[] = [
     name: 'Nunna Village Center',
     tier: 'Village',
     lat: 16.5665,
-    lng: 80.6820,
+    lng: 80.682,
     population: 3100,
     vulnerable: false,
     needs: emptyStock(),
@@ -227,9 +227,9 @@ export const INITIAL_TRUCKS: Truck[] = [
     id: 'trk_3',
     name: 'Truck 3',
     lat: 16.5345,
-    lng: 80.6520,
+    lng: 80.652,
     startLat: 16.5345,
-    startLng: 80.6520,
+    startLng: 80.652,
     capacity: 120,
     speedMultiplier: 1.0,
     status: 'idle',
@@ -246,10 +246,10 @@ export const INITIAL_TRUCKS: Truck[] = [
   {
     id: 'trk_4',
     name: 'Truck 4',
-    lat: 16.5310,
-    lng: 80.7180,
-    startLat: 16.5310,
-    startLng: 80.7180,
+    lat: 16.531,
+    lng: 80.718,
+    startLat: 16.531,
+    startLng: 80.718,
     capacity: 120,
     speedMultiplier: 1.0,
     status: 'idle',
@@ -267,9 +267,9 @@ export const INITIAL_TRUCKS: Truck[] = [
     id: 'trk_5',
     name: 'Truck 5',
     lat: 16.5045,
-    lng: 80.6250,
+    lng: 80.625,
     startLat: 16.5045,
-    startLng: 80.6250,
+    startLng: 80.625,
     capacity: 100,
     speedMultiplier: 1.0,
     status: 'idle',
@@ -286,10 +286,10 @@ export const INITIAL_TRUCKS: Truck[] = [
   {
     id: 'trk_6',
     name: 'Truck 6',
-    lat: 16.5190,
-    lng: 80.6820,
-    startLat: 16.5190,
-    startLng: 80.6820,
+    lat: 16.519,
+    lng: 80.682,
+    startLat: 16.519,
+    startLng: 80.682,
     capacity: 120,
     speedMultiplier: 1.0,
     status: 'idle',

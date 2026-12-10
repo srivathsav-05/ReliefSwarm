@@ -14,10 +14,7 @@ import { getWeatherReadingsAtSimTime } from '../weather';
 import { cloneTruck, formatSimTime } from './state';
 
 /** Injects a 10-sim-minute GPS telemetry dropout on the target or first idle truck. */
-export function triggerGpsDropout(
-  prevState: SimulationState,
-  truckId?: string
-): SimulationState {
+export function triggerGpsDropout(prevState: SimulationState, truckId?: string): SimulationState {
   const trucks = prevState.trucks.map(cloneTruck);
   const target =
     (truckId ? trucks.find((t) => t.id === truckId) : undefined) ??
@@ -51,8 +48,7 @@ export function updateTelemetry(params: {
   liveWeatherReadings: WeatherHazardReading[] | null;
   pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { weatherReadings: WeatherHazardReading[]; lastWeatherPollSimSec: number } {
-  const { prevState, nextSimTime, trucks, weatherSnapshot, liveWeatherReadings, pushFeed } =
-    params;
+  const { prevState, nextSimTime, trucks, weatherSnapshot, liveWeatherReadings, pushFeed } = params;
 
   let lastWeatherPollSimSec = prevState.lastWeatherPollSimSec;
   const shouldPollWeather =
@@ -67,9 +63,7 @@ export function updateTelemetry(params: {
 
   if (shouldPollWeather && weatherReadings.length > 0) {
     lastWeatherPollSimSec = nextSimTime;
-    const maxPt = weatherReadings.reduce((a, b) =>
-      b.precipitationMm > a.precipitationMm ? b : a
-    );
+    const maxPt = weatherReadings.reduce((a, b) => (b.precipitationMm > a.precipitationMm ? b : a));
     pushFeed(
       'weather',
       'Weather & Hazard',

@@ -192,15 +192,11 @@ function computeRunMetrics(
   const avgDeliveryTimeMin =
     deliveryDurationsMin.length > 0
       ? Number(
-          (
-            deliveryDurationsMin.reduce((a, b) => a + b, 0) / deliveryDurationsMin.length
-          ).toFixed(1)
+          (deliveryDurationsMin.reduce((a, b) => a + b, 0) / deliveryDurationsMin.length).toFixed(1)
         )
       : 90.0;
   const autonomyPct =
-    totalDispatches > 0
-      ? Number(((autonomousDispatches / totalDispatches) * 100).toFixed(1))
-      : 100;
+    totalDispatches > 0 ? Number(((autonomousDispatches / totalDispatches) * 100).toFixed(1)) : 100;
 
   return {
     priorityWeightedDeliveredPct,
@@ -341,12 +337,14 @@ function runBaselineVariation(
   const dt = 10;
   const floodShapes = scenario ? scenario.floodShapes : SAVED_FLOOD_SHAPES;
 
-  const suppliers: RegionalSupplier[] = (scenario ? scenario.suppliers : INITIAL_SUPPLIERS).map((s) => ({
-    ...s,
-    stock: { ...s.stock },
-    reserved: { ...s.reserved },
-    initialStock: { ...s.initialStock },
-  }));
+  const suppliers: RegionalSupplier[] = (scenario ? scenario.suppliers : INITIAL_SUPPLIERS).map(
+    (s) => ({
+      ...s,
+      stock: { ...s.stock },
+      reserved: { ...s.reserved },
+      initialStock: { ...s.initialStock },
+    })
+  );
   const sites: ReliefSite[] = (scenario ? scenario.sites : INITIAL_SITES).map((s) => ({
     ...s,
     needs: { ...s.needs },

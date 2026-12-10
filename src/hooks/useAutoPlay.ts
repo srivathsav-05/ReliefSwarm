@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEMO_FLOOD_SHAPE_ID, shouldTriggerDemoFlood } from '../data/demoFlood';
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { applyInjectedFlood } from '../engine/simulator';
@@ -8,7 +8,9 @@ export function useAutoPlay() {
   const [autoPlayActive, setAutoPlayActive] = useState(false);
   const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
   const autoPlayRef = useRef(false);
-  autoPlayRef.current = autoPlayActive;
+  useEffect(() => {
+    autoPlayRef.current = autoPlayActive;
+  }, [autoPlayActive]);
 
   const stopAutoPlay = () => {
     autoPlayRef.current = false;

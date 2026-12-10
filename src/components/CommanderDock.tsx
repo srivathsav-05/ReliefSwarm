@@ -26,7 +26,10 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
-          <h2 id="commander-dock-title" className="font-title text-title-sm text-on-surface truncate">
+          <h2
+            id="commander-dock-title"
+            className="font-title text-title-sm text-on-surface truncate"
+          >
             Human Commander: {active.truckName}
           </h2>
         </div>
@@ -122,7 +125,8 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       </div>
 
       <div className="text-[10px] font-mono text-on-surface-muted">
-        Auto-applies safest option ({active.safestAction}) on 20 s timeout. Other trucks continue moving.
+        Auto-applies safest option ({active.safestAction}) on 20 s timeout. Other trucks continue
+        moving.
       </div>
     </div>
   );

@@ -8,12 +8,7 @@ interface PanelTabsProps {
   onTabChange: (tab: PanelTab) => void;
 }
 
-export function PanelTabs({
-  activeTab,
-  ordersCount,
-  suppliersCount,
-  onTabChange,
-}: PanelTabsProps) {
+export function PanelTabs({ activeTab, ordersCount, suppliersCount, onTabChange }: PanelTabsProps) {
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
     const next = nextTabForKey(activeTab, e.key);
     if (!next) return;

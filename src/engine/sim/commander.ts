@@ -1,8 +1,4 @@
-import type {
-  AgentFeedEntry,
-  CommanderResolution,
-  SimulationState,
-} from '../../types/domain';
+import type { AgentFeedEntry, CommanderResolution, SimulationState } from '../../types/domain';
 import { makePairKey } from '../routeLookup';
 import { cloneSupplier, cloneTruck } from './state';
 
@@ -201,10 +197,7 @@ export function resolveCommanderRequest(
 }
 
 /** Ticks the head Human Commander request countdown and auto-applies its safest action at 0 s. */
-export function tickCommanderQueue(
-  prevState: SimulationState,
-  dtWallSec: number
-): SimulationState {
+export function tickCommanderQueue(prevState: SimulationState, dtWallSec: number): SimulationState {
   if (prevState.commanderQueue.length === 0) return prevState;
   const head = prevState.commanderQueue[0];
   const nextRemaining = Math.max(0, head.remainingWallSec - dtWallSec);

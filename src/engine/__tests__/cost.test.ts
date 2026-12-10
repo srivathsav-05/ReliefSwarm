@@ -3,11 +3,7 @@ import routesSnapshotData from '../../../public/cache/routes.json';
 import type { RouteSnapshot, SimulationState } from '../../types/domain';
 import { computeSiteValue, computeTripCost } from '../cost';
 import { solveHungarian } from '../hungarian';
-import {
-  createInitialSimulationState,
-  stepSimulation,
-  tickCommanderQueue,
-} from '../simulator';
+import { createInitialSimulationState, stepSimulation, tickCommanderQueue } from '../simulator';
 
 describe('Decision engine cost math', () => {
   it('1. With equal urgency, a hospital 20 min away beats a depot 5 min away', () => {
@@ -79,9 +75,7 @@ describe('Phase 1 simulator core loop', () => {
     // Step to 20s -> headline moment: GGH Vijayawada vs closer Benz Circle Staging Depot
     state = stepSimulation(state, 15, null);
     const headlineDecision = state.decisions.find(
-      (d) =>
-        d.chosen.siteId === 'site_ggh' ||
-        d.alternatives.some((a) => a.siteId === 'site_ggh')
+      (d) => d.chosen.siteId === 'site_ggh' || d.alternatives.some((a) => a.siteId === 'site_ggh')
     );
     expect(headlineDecision).toBeDefined();
     expect(headlineDecision!.chosen.siteId).toBe('site_ggh');
@@ -114,9 +108,7 @@ describe('Phase 1 simulator core loop', () => {
     state = stepSimulation(state, 15, snapshot);
 
     const headlineDecision = state.decisions.find(
-      (d) =>
-        d.chosen.siteId === 'site_ggh' ||
-        d.alternatives.some((a) => a.siteId === 'site_ggh')
+      (d) => d.chosen.siteId === 'site_ggh' || d.alternatives.some((a) => a.siteId === 'site_ggh')
     );
     expect(headlineDecision).toBeDefined();
     expect(headlineDecision!.chosen.siteId).toBe('site_ggh');
@@ -205,4 +197,3 @@ describe('Phase 1 simulator core loop', () => {
     );
   });
 });
-

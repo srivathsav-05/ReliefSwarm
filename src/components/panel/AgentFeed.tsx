@@ -37,6 +37,7 @@ export function AgentFeed({ feed }: { feed: AgentFeedEntry[] }) {
           role="log"
           aria-label="Agent Negotiation Feed"
           aria-live="off"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- scrollable log container needs keyboard focus for scrolling
           tabIndex={0}
           className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1"
         >

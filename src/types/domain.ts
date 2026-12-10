@@ -5,19 +5,9 @@ export const SUPPLY_ITEMS: SupplyItem[] = ['Water', 'Medkits', 'Food', 'Blankets
 export type SiteTier = 'Hospital' | 'Shelter' | 'Village' | 'Depot';
 
 export type OrderStatus =
-  | 'created'
-  | 'reserved'
-  | 'picked_up'
-  | 'partially_delivered'
-  | 'blocked'
-  | 'delivered';
+  'created' | 'reserved' | 'picked_up' | 'partially_delivered' | 'blocked' | 'delivered';
 
-export type TruckStatus =
-  | 'idle'
-  | 'en_route_supplier'
-  | 'loading'
-  | 'en_route_site'
-  | 'holding';
+export type TruckStatus = 'idle' | 'en_route_supplier' | 'loading' | 'en_route_site' | 'holding';
 
 export type AgentRole = 'weather' | 'triage' | 'route' | 'dispatcher';
 

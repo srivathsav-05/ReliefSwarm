@@ -103,15 +103,23 @@ describe('TopBar accessibility', () => {
 
   it('exposes toggle state with aria-pressed', () => {
     renderTopBar({ speedMultiplier: 5, injectFloodOpen: true });
-    expect(screen.getByRole('button', { name: 'Speed 5x' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Speed 1x' }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: 'Inject Flood' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Speed 5x' }).getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    expect(screen.getByRole('button', { name: 'Speed 1x' }).getAttribute('aria-pressed')).toBe(
+      'false'
+    );
+    expect(screen.getByRole('button', { name: 'Inject Flood' }).getAttribute('aria-pressed')).toBe(
+      'true'
+    );
   });
 
   it('disables Start while routes load and calls handlers on click', () => {
     const onStartPause = vi.fn();
     const { unmount } = renderTopBar({ routesStatus: 'loading', onStartPause });
-    expect((screen.getByRole('button', { name: /loading/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /loading/i }) as HTMLButtonElement).disabled).toBe(
+      true
+    );
     unmount();
     renderTopBar({ onStartPause });
     fireEvent.click(screen.getByRole('button', { name: /start/i }));
@@ -174,7 +182,9 @@ describe('CommanderDock accessibility', () => {
     expect(request).not.toBeNull();
     if (!request) return;
     const onResolve = vi.fn();
-    const { container } = render(<CommanderDock queue={state.commanderQueue} onResolve={onResolve} />);
+    const { container } = render(
+      <CommanderDock queue={state.commanderQueue} onResolve={onResolve} />
+    );
     await expectNoAxeViolations(container);
     expect(screen.getByRole('region', { name: /human commander/i })).toBeTruthy();
     expect(screen.getByRole('progressbar')).toBeTruthy();
@@ -186,7 +196,13 @@ describe('CommanderDock accessibility', () => {
 describe('FooterBar and ErrorBoundary', () => {
   it('announces data status and error fallbacks', async () => {
     const { container } = render(
-      <FooterBar routeCount={0} routeProvider={null} routesStatus="error" onlineMode={false} rateLimited={false} />
+      <FooterBar
+        routeCount={0}
+        routeProvider={null}
+        routesStatus="error"
+        onlineMode={false}
+        rateLimited={false}
+      />
     );
     expect(screen.getByRole('status').textContent).toContain('Route snapshot failed to load');
     await expectNoAxeViolations(container);

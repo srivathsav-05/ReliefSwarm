@@ -64,7 +64,8 @@ export function EventPickerModal({
               </span>
             </div>
             <p className="text-xs text-on-surface-muted mt-1">
-              12 relief sites, 6 trucks, 3 Regional Suppliers, GGH Hospital scarcity headline, and 5 Budameru/Krishna flood shapes.
+              12 relief sites, 6 trucks, 3 Regional Suppliers, GGH Hospital scarcity headline, and 5
+              Budameru/Krishna flood shapes.
             </p>
           </button>
 
@@ -88,7 +89,9 @@ export function EventPickerModal({
               </span>
             </div>
             <p className="text-xs text-on-surface-muted mt-1">
-              Census 2011 mandal populations (Indukurpet, Kovur, Buchireddipalem, Kodavalur, Muthukur), Open-Meteo rainfall, GloFAS river discharge, and OSM Overpass hospitals. Fleet and supplier stock are Simulated.
+              Census 2011 mandal populations (Indukurpet, Kovur, Buchireddipalem, Kodavalur,
+              Muthukur), Open-Meteo rainfall, GloFAS river discharge, and OSM Overpass hospitals.
+              Fleet and supplier stock are Simulated.
             </p>
           </button>
 
@@ -112,7 +115,8 @@ export function EventPickerModal({
               </span>
             </div>
             <p className="text-xs text-on-surface-muted mt-1">
-              Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS flood/cyclone alerts (with cached offline fallback). Fleet and stock remain Simulated.
+              Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS flood/cyclone
+              alerts (with cached offline fallback). Fleet and stock remain Simulated.
             </p>
           </button>
         </div>

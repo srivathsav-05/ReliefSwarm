@@ -34,10 +34,7 @@ function loadDotEnv() {
     if (eqIdx <= 0) continue;
     const key = line.slice(0, eqIdx).trim();
     let val = line.slice(eqIdx + 1).trim();
-    if (
-      (val.startsWith('"') && val.endsWith('"')) ||
-      (val.startsWith("'") && val.endsWith("'"))
-    ) {
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
       val = val.slice(1, -1);
     }
     if (!process.env[key]) {
@@ -62,8 +59,8 @@ const WEATHER_SAMPLE_POINTS: Array<{ id: string; name: string; lat: number; lng:
   { id: 'wx_singhnagar', name: 'Ajit Singh Nagar / Budameru', lat: 16.5418, lng: 80.6462 },
   { id: 'wx_nunna', name: 'Nunna / Northeast', lat: 16.5648, lng: 80.6842 },
   { id: 'wx_gollapudi', name: 'Gollapudi / West', lat: 16.5355, lng: 80.5855 },
-  { id: 'wx_autonagar', name: 'Auto Nagar / Southeast', lat: 16.4985, lng: 80.6780 },
-  { id: 'wx_gannavaram', name: 'Gannavaram / East', lat: 16.5375, lng: 80.7390 },
+  { id: 'wx_autonagar', name: 'Auto Nagar / Southeast', lat: 16.4985, lng: 80.678 },
+  { id: 'wx_gannavaram', name: 'Gannavaram / East', lat: 16.5375, lng: 80.739 },
 ];
 
 interface Waypoint {
@@ -260,11 +257,9 @@ async function fetchOsrmRoutes(
 }
 
 function fallbackDirectRoute(from: Waypoint, to: Waypoint): RouteOption[] {
-  const distKm = turf.distance(
-    turf.point([from.lng, from.lat]),
-    turf.point([to.lng, to.lat]),
-    { units: 'kilometers' }
-  );
+  const distKm = turf.distance(turf.point([from.lng, from.lat]), turf.point([to.lng, to.lat]), {
+    units: 'kilometers',
+  });
   const roadDistMeters = Math.max(150, Math.round(distKm * 1000 * 1.25));
   const durationSec = Math.max(60, Math.round((roadDistMeters / 1000 / 32) * 3600));
   return [
@@ -335,7 +330,9 @@ async function prefetchWeather2024(): Promise<void> {
 
   await mkdir(path.dirname(WEATHER_OUTPUT_PATH), { recursive: true });
   await writeFile(WEATHER_OUTPUT_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
-  console.log(`[prefetch] Wrote ${WEATHER_OUTPUT_PATH} (${points.length} sample points, ${times.length} hours)`);
+  console.log(
+    `[prefetch] Wrote ${WEATHER_OUTPUT_PATH} (${points.length} sample points, ${times.length} hours)`
+  );
 }
 
 async function callGeminiFlash(prompt: string): Promise<string | null> {
@@ -433,10 +430,15 @@ async function prefetchGeminiCache(): Promise<void> {
       if (whyText && validateWhySentence(whyText, inputNums)) {
         cache.decisionWhys['site_ggh:Medkits'] = whyText.trim();
       } else {
-        console.log('[prefetch] Gemini why output failed strict number/word check; using verified template.');
+        console.log(
+          '[prefetch] Gemini why output failed strict number/word check; using verified template.'
+        );
       }
     } catch (err) {
-      console.warn('[prefetch] Gemini cache call warning:', err instanceof Error ? err.message : String(err));
+      console.warn(
+        '[prefetch] Gemini cache call warning:',
+        err instanceof Error ? err.message : String(err)
+      );
     }
   } else {
     console.log('[prefetch] GEMINI_API_KEY not set; writing deterministic Gemini cache.');
@@ -502,7 +504,9 @@ async function main() {
     }
 
     if ((i + 1) % 20 === 0 || i + 1 === jobs.length) {
-      console.log(`[prefetch] Base progress: ${i + 1}/${jobs.length} pairs (${counter.count} requests)`);
+      console.log(
+        `[prefetch] Base progress: ${i + 1}/${jobs.length} pairs (${counter.count} requests)`
+      );
     }
 
     if (i + 1 < jobs.length) {
@@ -510,8 +514,10 @@ async function main() {
     }
   }
 
-  const floodVariants: Record<string, Record<string, RouteOption | 'blocked'>> =
-    existing?.floodVariants ? { ...existing.floodVariants } : {};
+  const floodVariants: Record<
+    string,
+    Record<string, RouteOption | 'blocked'>
+  > = existing?.floodVariants ? { ...existing.floodVariants } : {};
 
   const shapesToProcess = shapeOnlyId
     ? SAVED_FLOOD_SHAPES.filter((s) => s.id === shapeOnlyId)

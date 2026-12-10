@@ -66,9 +66,7 @@ export function computeConfidence(params: {
   // Normalized margin between best and second-best option cost using MARGIN_NORMALIZATION_MIN.
   // If no competing option exists, margin is 1.0 (uncontested).
   const margin =
-    secondBestCost === null
-      ? 1.0
-      : clamp01((secondBestCost - bestCost) / MARGIN_NORMALIZATION_MIN);
+    secondBestCost === null ? 1.0 : clamp01((secondBestCost - bestCost) / MARGIN_NORMALIZATION_MIN);
 
   const total = clamp01(
     CONFIDENCE_WEIGHTS.margin * margin +

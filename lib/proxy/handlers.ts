@@ -5,7 +5,12 @@ export const ORS_DIRECTIONS_URL =
 
 // Input limits. The proxy only serves the Vijayawada operating area, so a leaked
 // URL cannot be used as a free worldwide routing or LLM endpoint.
-export const OPERATING_BBOX = { minLng: 80.45, maxLng: 80.85, minLat: 16.35, maxLat: 16.7 } as const;
+export const OPERATING_BBOX = {
+  minLng: 80.45,
+  maxLng: 80.85,
+  minLat: 16.35,
+  maxLat: 16.7,
+} as const;
 export const MAX_ROUTE_COORDINATES = 5;
 export const MAX_POLYGON_VERTICES = 200;
 export const MAX_AVOID_POLYGONS = 10;
@@ -13,7 +18,13 @@ export const MAX_PROMPT_CHARS = 500;
 export const MAX_CONTEXT_CHARS = 4000;
 export const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_MEDIA_BODY_BYTES = 1_500_000;
-export const GEMINI_TASKS = ['parse_order', 'decision_why', 'advisory', 'photo_hazard', 'voice_intake'] as const;
+export const GEMINI_TASKS = [
+  'parse_order',
+  'decision_why',
+  'advisory',
+  'photo_hazard',
+  'voice_intake',
+] as const;
 export type GeminiTask = (typeof GEMINI_TASKS)[number];
 const ALLOWED_MEDIA_MIMES = new Set([
   'image/jpeg',
@@ -109,7 +120,11 @@ function isValidPolygonRings(rings: unknown): boolean {
 }
 
 export type OrsValidation =
-  | { ok: true; coordinates: Position[]; avoidPolygons: GeoJSON.Polygon | GeoJSON.MultiPolygon | null }
+  | {
+      ok: true;
+      coordinates: Position[];
+      avoidPolygons: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
+    }
   | { ok: false; error: string };
 
 export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
@@ -118,7 +133,10 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
     return { ok: false, error: `Provide 2 to ${MAX_ROUTE_COORDINATES} coordinates` };
   }
   if (!coords.every(isPositionInArea)) {
-    return { ok: false, error: 'Coordinates must be [lng, lat] inside the Vijayawada operating area' };
+    return {
+      ok: false,
+      error: 'Coordinates must be [lng, lat] inside the Vijayawada operating area',
+    };
   }
 
   const avoid = body.avoidPolygons;
@@ -128,7 +146,11 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
   if (!isPlainObject(avoid)) return { ok: false, error: 'avoidPolygons must be a GeoJSON object' };
 
   if (avoid.type === 'Polygon' && isValidPolygonRings(avoid.coordinates)) {
-    return { ok: true, coordinates: coords as Position[], avoidPolygons: avoid as unknown as GeoJSON.Polygon };
+    return {
+      ok: true,
+      coordinates: coords as Position[],
+      avoidPolygons: avoid as unknown as GeoJSON.Polygon,
+    };
   }
   if (
     avoid.type === 'MultiPolygon' &&
@@ -143,7 +165,10 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
       avoidPolygons: avoid as unknown as GeoJSON.MultiPolygon,
     };
   }
-  return { ok: false, error: 'avoidPolygons must be a small Polygon or MultiPolygon inside the operating area' };
+  return {
+    ok: false,
+    error: 'avoidPolygons must be a small Polygon or MultiPolygon inside the operating area',
+  };
 }
 
 export type GeminiValidation =
@@ -163,7 +188,13 @@ export function validateGeminiBody(body: Record<string, unknown>): GeminiValidat
   }
   if (typeof body.prompt !== 'string') return { ok: false, error: 'Prompt is required' };
   // Strip control characters (keep newlines and tabs) before length checks.
-  const prompt = body.prompt.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim();
+  const prompt = [...body.prompt]
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return (code >= 32 && code !== 127) || code === 9 || code === 10 || code === 13;
+    })
+    .join('')
+    .trim();
   if (!prompt) return { ok: false, error: 'Prompt is required' };
   if (prompt.length > MAX_PROMPT_CHARS) {
     return { ok: false, error: `Prompt must be at most ${MAX_PROMPT_CHARS} characters` };
@@ -184,9 +215,14 @@ export function validateGeminiBody(body: Record<string, unknown>): GeminiValidat
       return { ok: false, error: 'media is only allowed for photo_hazard or voice_intake' };
     }
     if (!isPlainObject(body.media)) return { ok: false, error: 'media must be an object' };
-    const mimeType = typeof body.media.mimeType === 'string' ? body.media.mimeType.split(';')[0].trim() : '';
+    const mimeType =
+      typeof body.media.mimeType === 'string' ? body.media.mimeType.split(';')[0].trim() : '';
     const data = typeof body.media.data === 'string' ? body.media.data.trim() : '';
-    if (!ALLOWED_MEDIA_MIMES.has(mimeType) || data.length < 8 || data.length > MAX_MEDIA_BODY_BYTES) {
+    if (
+      !ALLOWED_MEDIA_MIMES.has(mimeType) ||
+      data.length < 8 ||
+      data.length > MAX_MEDIA_BODY_BYTES
+    ) {
       return { ok: false, error: 'Invalid or oversized media payload' };
     }
     media = { mimeType, data };
@@ -219,7 +255,10 @@ export async function handleOrsProxy(params: {
 
   const limit = checkAndRecordRateLimit('ors', params.ip);
   if (!limit.allowed) {
-    return { status: 429, body: { ...RATE_LIMITED_BODY, error: limit.message ?? RATE_LIMITED_BODY.error } };
+    return {
+      status: 429,
+      body: { ...RATE_LIMITED_BODY, error: limit.message ?? RATE_LIMITED_BODY.error },
+    };
   }
 
   const key = cleanKey(params.apiKey ?? getEnvVar('ORS_API_KEY'));
@@ -313,7 +352,10 @@ export async function handleGeminiProxy(params: {
 
   const limit = checkAndRecordRateLimit('gemini', params.ip);
   if (!limit.allowed) {
-    return { status: 429, body: { ...RATE_LIMITED_BODY, error: limit.message ?? RATE_LIMITED_BODY.error } };
+    return {
+      status: 429,
+      body: { ...RATE_LIMITED_BODY, error: limit.message ?? RATE_LIMITED_BODY.error },
+    };
   }
 
   const key = cleanKey(params.apiKey ?? getEnvVar('GEMINI_API_KEY'));

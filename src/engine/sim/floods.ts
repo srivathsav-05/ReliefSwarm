@@ -201,11 +201,7 @@ export function applyInjectedFlood(
       continue;
     }
 
-    const detourHazard = evaluateRouteHazards(
-      rerouteGeom,
-      activeFloods,
-      prevState.weatherReadings
-    );
+    const detourHazard = evaluateRouteHazards(rerouteGeom, activeFloods, prevState.weatherReadings);
     const deltaMin = Number((rerouteDurationSec / 60 - origRemainingMin).toFixed(1));
     const detourConfidence = computeConfidence({
       bestCost: rerouteDurationSec / 60 + detourHazard.riskPenaltyMinutes,
@@ -219,7 +215,10 @@ export function applyInjectedFlood(
       stockCertainty: 1,
     });
 
-    if (!detourHazard.crossesHighRiskZone && detourConfidence.total >= AUTONOMY_CONFIDENCE_THRESHOLD) {
+    if (
+      !detourHazard.crossesHighRiskZone &&
+      detourConfidence.total >= AUTONOMY_CONFIDENCE_THRESHOLD
+    ) {
       truck.activeLeg = {
         ...leg,
         variantIndex: rerouteVariantIndex,
@@ -310,10 +309,7 @@ export function applyInjectedFlood(
 
   for (const ord of orders) {
     const unreserved = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
-    if (
-      (ord.status === 'created' || ord.status === 'partially_delivered') &&
-      unreserved > 0
-    ) {
+    if ((ord.status === 'created' || ord.status === 'partially_delivered') && unreserved > 0) {
       const site = prevState.sites.find((s) => s.id === ord.siteId);
       if (!site) continue;
       const blockingName = findBlockingFloodNameForSite(

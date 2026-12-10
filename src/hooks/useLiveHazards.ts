@@ -38,7 +38,8 @@ export function useLiveHazards(params: {
     points: Array<{ id: string; name: string; lat: number; lng: number }>
   ) => {
     const live = await fetchLiveHazardsFeed({
-      points: points.length > 0 ? points : [{ id: 'vja', name: 'Vijayawada', lat: 16.5062, lng: 80.648 }],
+      points:
+        points.length > 0 ? points : [{ id: 'vja', name: 'Vijayawada', lat: 16.5062, lng: 80.648 }],
       centerLat: 16.5062,
       centerLng: 80.648,
     });

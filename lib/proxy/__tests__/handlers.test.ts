@@ -69,12 +69,21 @@ describe('validateOrsBody', () => {
   });
 
   it('rejects oversized or malformed avoid polygons', () => {
-    const hugeRing = Array.from({ length: 250 }, (_, i) => [80.6 + i * 0.0001, 16.5] as [number, number]);
+    const hugeRing = Array.from(
+      { length: 250 },
+      (_, i) => [80.6 + i * 0.0001, 16.5] as [number, number]
+    );
     expect(
-      validateOrsBody({ coordinates: [GGH, AUTONAGAR], avoidPolygons: { type: 'Polygon', coordinates: [hugeRing] } }).ok
+      validateOrsBody({
+        coordinates: [GGH, AUTONAGAR],
+        avoidPolygons: { type: 'Polygon', coordinates: [hugeRing] },
+      }).ok
     ).toBe(false);
     expect(
-      validateOrsBody({ coordinates: [GGH, AUTONAGAR], avoidPolygons: { type: 'Point', coordinates: GGH } }).ok
+      validateOrsBody({
+        coordinates: [GGH, AUTONAGAR],
+        avoidPolygons: { type: 'Point', coordinates: GGH },
+      }).ok
     ).toBe(false);
   });
 });
@@ -93,7 +102,9 @@ describe('validateGeminiBody', () => {
   });
 
   it('rejects oversized context', () => {
-    expect(validateGeminiBody({ prompt: 'water', context: { blob: 'x'.repeat(5000) } }).ok).toBe(false);
+    expect(validateGeminiBody({ prompt: 'water', context: { blob: 'x'.repeat(5000) } }).ok).toBe(
+      false
+    );
   });
 });
 
@@ -110,7 +121,9 @@ describe('extractClientIp', () => {
     expect(
       extractClientIp({ 'x-forwarded-for': '6.6.6.6', 'x-vercel-forwarded-for': '1.2.3.4' })
     ).toBe('1.2.3.4');
-    expect(extractClientIp({ 'x-real-ip': '5.5.5.5', 'x-forwarded-for': '6.6.6.6' })).toBe('5.5.5.5');
+    expect(extractClientIp({ 'x-real-ip': '5.5.5.5', 'x-forwarded-for': '6.6.6.6' })).toBe(
+      '5.5.5.5'
+    );
     expect(extractClientIp({ 'x-forwarded-for': '7.7.7.7, 8.8.8.8' })).toBe('7.7.7.7');
     expect(extractClientIp({})).toBe('127.0.0.1');
   });
@@ -125,14 +138,25 @@ describe('handleOrsProxy', () => {
   });
 
   it('returns 503 without leaking configuration details when the key is missing', async () => {
-    const res = await handleOrsProxy({ ip: '1.1.1.1', body: { coordinates: [GGH, AUTONAGAR] }, apiKey: '' });
+    const res = await handleOrsProxy({
+      ip: '1.1.1.1',
+      body: { coordinates: [GGH, AUTONAGAR] },
+      apiKey: '',
+    });
     expect(res.status).toBe(503);
     expect(JSON.stringify(res.body)).not.toContain('ORS_API_KEY');
   });
 
   it('maps upstream errors to a generic 502 without echoing upstream text', async () => {
-    const fetchImpl = vi.fn().mockResolvedValue(new Response('quota for account a@b.c exceeded', { status: 500 }));
-    const res = await handleOrsProxy({ ip: '1.1.1.1', body: { coordinates: [GGH, AUTONAGAR] }, apiKey: 'k', fetchImpl });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(new Response('quota for account a@b.c exceeded', { status: 500 }));
+    const res = await handleOrsProxy({
+      ip: '1.1.1.1',
+      body: { coordinates: [GGH, AUTONAGAR] },
+      apiKey: 'k',
+      fetchImpl,
+    });
     expect(res.status).toBe(502);
     expect(JSON.stringify(res.body)).not.toContain('a@b.c');
   });
@@ -142,18 +166,34 @@ describe('handleOrsProxy', () => {
       geometry: { coordinates: [GGH, AUTONAGAR] },
       properties: { summary: { duration: 600, distance: 5000 } },
     };
-    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(200, { features: Array(5).fill(feature) }));
-    const res = await handleOrsProxy({ ip: '1.1.1.1', body: { coordinates: [GGH, AUTONAGAR] }, apiKey: 'k', fetchImpl });
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValue(jsonResponse(200, { features: Array(5).fill(feature) }));
+    const res = await handleOrsProxy({
+      ip: '1.1.1.1',
+      body: { coordinates: [GGH, AUTONAGAR] },
+      apiKey: 'k',
+      fetchImpl,
+    });
     expect(res.status).toBe(200);
     const routes = (res.body as { routes: unknown[] }).routes;
     expect(routes).toHaveLength(3);
-    expect(routes[0]).toEqual({ durationSec: 600, distanceMeters: 5000, geometry: [GGH, AUTONAGAR] });
+    expect(routes[0]).toEqual({
+      durationSec: 600,
+      distanceMeters: 5000,
+      geometry: [GGH, AUTONAGAR],
+    });
   });
 
   it('enforces the per-IP limit with HTTP 429', async () => {
     const fetchImpl = vi.fn().mockImplementation(async () => jsonResponse(200, { features: [] }));
     const call = () =>
-      handleOrsProxy({ ip: '9.9.9.9', body: { coordinates: [GGH, AUTONAGAR] }, apiKey: 'k', fetchImpl });
+      handleOrsProxy({
+        ip: '9.9.9.9',
+        body: { coordinates: [GGH, AUTONAGAR] },
+        apiKey: 'k',
+        fetchImpl,
+      });
     for (let i = 0; i < 5; i += 1) expect((await call()).status).toBe(200);
     expect((await call()).status).toBe(429);
   });
@@ -163,7 +203,9 @@ describe('handleGeminiProxy', () => {
   it('sends the API key in a header, never in the URL', async () => {
     const fetchImpl = vi
       .fn()
-      .mockResolvedValue(jsonResponse(200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] }));
+      .mockResolvedValue(
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: 'ok' }] } }] })
+      );
     const res = await handleGeminiProxy({
       ip: '2.2.2.2',
       body: { task: 'parse_order', prompt: 'Singh Nagar, 300 people, urgent water' },
@@ -179,12 +221,24 @@ describe('handleGeminiProxy', () => {
   it('removes em dashes from model text and reports 502 when every model fails', async () => {
     const ok = vi
       .fn()
-      .mockResolvedValue(jsonResponse(200, { candidates: [{ content: { parts: [{ text: 'A \u2014 B' }] } }] }));
-    const res = await handleGeminiProxy({ ip: '3.3.3.3', body: { prompt: 'water' }, apiKey: 'k', fetchImpl: ok });
+      .mockResolvedValue(
+        jsonResponse(200, { candidates: [{ content: { parts: [{ text: 'A \u2014 B' }] } }] })
+      );
+    const res = await handleGeminiProxy({
+      ip: '3.3.3.3',
+      body: { prompt: 'water' },
+      apiKey: 'k',
+      fetchImpl: ok,
+    });
     expect((res.body as { text: string }).text).toBe('A - B');
 
     const failing = vi.fn().mockRejectedValue(new Error('network down'));
-    const failed = await handleGeminiProxy({ ip: '4.4.4.4', body: { prompt: 'water' }, apiKey: 'k', fetchImpl: failing });
+    const failed = await handleGeminiProxy({
+      ip: '4.4.4.4',
+      body: { prompt: 'water' },
+      apiKey: 'k',
+      fetchImpl: failing,
+    });
     expect(failed.status).toBe(502);
     expect(JSON.stringify(failed.body)).not.toContain('network down');
   });
@@ -228,7 +282,11 @@ describe('createPostHandler (Vercel adapter)', () => {
     const handler = createPostHandler(run);
     const c = mockRes();
     await handler(
-      { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '1.2.3.4' }, body: { a: 1 } },
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '1.2.3.4' },
+        body: { a: 1 },
+      },
       c.res
     );
     expect(run).toHaveBeenCalledWith({ ip: '1.2.3.4', body: { a: 1 } });

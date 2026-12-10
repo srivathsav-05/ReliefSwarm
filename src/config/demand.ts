@@ -8,7 +8,10 @@ import type { SupplyItem } from '../types/domain';
 
 export const UNIT_DEFINITIONS: Record<SupplyItem, { label: string; detail: string }> = {
   Water: { label: '20 L can', detail: '0.15 can/person/day (3 L, planning assumption)' },
-  Food: { label: 'family ration kit', detail: '0.2 kit/person/day (5 people, 1 day, planning assumption)' },
+  Food: {
+    label: 'family ration kit',
+    detail: '0.2 kit/person/day (5 people, 1 day, planning assumption)',
+  },
   Medkits: { label: '1 kit', detail: '0.05 kit/person (planning assumption)' },
   Blankets: { label: '1 blanket', detail: '0.5 blanket/person (planning assumption)' },
 };
@@ -75,8 +78,18 @@ export function computeExposedPopulationEstimate(
 
   const exposedShare = Number(Math.min(0.35, share).toFixed(2));
   const exposedPopulation = Math.max(1, Math.round(population * exposedShare));
-  const dischargeFactor = dischargeM3s >= EXPOSURE_THRESHOLDS.dischargeSevereM3s ? 0.25 : dischargeM3s >= EXPOSURE_THRESHOLDS.dischargeFloodM3s ? 0.15 : 0;
-  const rainFactor = rain24hMm >= EXPOSURE_THRESHOLDS.rain24hHighMm ? 0.25 : rain24hMm >= EXPOSURE_THRESHOLDS.rain24hModMm ? 0.15 : 0.05;
+  const dischargeFactor =
+    dischargeM3s >= EXPOSURE_THRESHOLDS.dischargeSevereM3s
+      ? 0.25
+      : dischargeM3s >= EXPOSURE_THRESHOLDS.dischargeFloodM3s
+        ? 0.15
+        : 0;
+  const rainFactor =
+    rain24hMm >= EXPOSURE_THRESHOLDS.rain24hHighMm
+      ? 0.25
+      : rain24hMm >= EXPOSURE_THRESHOLDS.rain24hModMm
+        ? 0.15
+        : 0.05;
   const severity = Number((1 + dischargeFactor + rainFactor).toFixed(2));
 
   return {

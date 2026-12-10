@@ -244,18 +244,14 @@ export function BenchmarkTab({
                   <td className="py-1 px-1">
                     {benchmarkReport.headline.reliefSwarm.priorityWeightedDeliveredPct}%
                   </td>
-                  <td className="py-1 px-1">
-                    {benchmarkReport.headline.reliefSwarm.totalReplans}
-                  </td>
+                  <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.totalReplans}</td>
                   <td className="py-1 px-1">
                     {benchmarkReport.headline.reliefSwarm.floodDelayMinutes}m
                   </td>
                   <td className="py-1 px-1">
                     {benchmarkReport.headline.reliefSwarm.trucksCaughtInFlood}
                   </td>
-                  <td className="py-1 px-1">
-                    {benchmarkReport.headline.reliefSwarm.autonomyPct}%
-                  </td>
+                  <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.autonomyPct}%</td>
                 </tr>
               </tbody>
             </table>

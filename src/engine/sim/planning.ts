@@ -161,7 +161,11 @@ export function planIdleTruckDispatches(params: {
         rowCosts.push(Infinity);
         continue;
       }
-      const candidate: CandidateTrip = { truckIndex: truckIdx, orderIndex: orderIdx, ...evalResult };
+      const candidate: CandidateTrip = {
+        truckIndex: truckIdx,
+        orderIndex: orderIdx,
+        ...evalResult,
+      };
       candidateLookup.set(`${r}:${c}`, candidate);
       rowOptions.push(candidate);
       rowCosts.push(evalResult.alt.cost);
@@ -240,9 +244,16 @@ export function planIdleTruckDispatches(params: {
         const ord = orders[orderIdx];
         if (rejectedCooldowns.includes(`${item.truck.id}:${ord.id}`)) continue;
         const cap = scarcityCaps.get(orderIdx) ?? 0;
-        const unreserved = Math.min(cap, ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity);
+        const unreserved = Math.min(
+          cap,
+          ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity
+        );
         const avail = item.supplier.stock[ord.item];
-        if (unreserved < 20 || avail < 20 || !hasCachedRoute(snapshot, item.lastSiteId, ord.siteId)) {
+        if (
+          unreserved < 20 ||
+          avail < 20 ||
+          !hasCachedRoute(snapshot, item.lastSiteId, ord.siteId)
+        ) {
           continue;
         }
         const lastSite = sites.find((s) => s.id === item.lastSiteId);
@@ -265,7 +276,14 @@ export function planIdleTruckDispatches(params: {
         if (incrementalCost < 0 && (!bestExtra || incrementalCost < bestExtra.cost)) {
           const qty = Math.min(unreserved, item.remainingCap, avail);
           if (qty >= 20) {
-            bestExtra = { orderIdx, order: ord, site: nextSite, qty, etaMin: Number(etaMin.toFixed(1)), cost: incrementalCost };
+            bestExtra = {
+              orderIdx,
+              order: ord,
+              site: nextSite,
+              qty,
+              etaMin: Number(etaMin.toFixed(1)),
+              cost: incrementalCost,
+            };
           }
         }
       }

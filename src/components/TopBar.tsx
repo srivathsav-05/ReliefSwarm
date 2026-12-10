@@ -66,8 +66,7 @@ export function TopBar({
 }: TopBarProps) {
   const isRunning = runState === 'running';
   const startDisabled = routesStatus !== 'ready';
-  const statusLabel =
-    runState === 'idle' ? 'IDLE' : runState === 'running' ? 'RUNNING' : 'PAUSED';
+  const statusLabel = runState === 'idle' ? 'IDLE' : runState === 'running' ? 'RUNNING' : 'PAUSED';
   const statusStyles =
     runState === 'running'
       ? 'bg-success-container text-on-success-container'
@@ -76,13 +75,14 @@ export function TopBar({
         : 'bg-surface border border-outline text-on-surface-muted';
 
   return (
-    <header aria-label="Simulation controls" className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1">
+    <header
+      aria-label="Simulation controls"
+      className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1"
+    >
       <div className="flex items-center gap-grid-2 min-w-0">
         <div className="flex items-center gap-grid-1">
           <Waves className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
-          <h1 className="font-title text-title-md text-on-surface tracking-tight">
-            ReliefSwarm
-          </h1>
+          <h1 className="font-title text-title-md text-on-surface tracking-tight">ReliefSwarm</h1>
         </div>
         {onOpenEventPicker ? (
           <button

@@ -42,9 +42,7 @@ const TICK_INTERVAL_MS = 250;
 const BASE_SIM_SEC_PER_REAL_SEC = 10;
 
 export function App() {
-  const [simState, setSimState] = useState<SimulationState>(() =>
-    createInitialSimulationState()
-  );
+  const [simState, setSimState] = useState<SimulationState>(() => createInitialSimulationState());
   const [snapshot, setSnapshot] = useState<RouteSnapshot | null>(null);
   const [routesStatus, setRoutesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [onlineMode, setOnlineMode] = useState(false);
@@ -58,16 +56,15 @@ export function App() {
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
   const [eventPickerOpen, setEventPickerOpen] = useState(true);
   const [loadingReplay, setLoadingReplay] = useState(false);
-  // Screen-reader announcements for events that need attention (not every feed line).
-  const [srAlert, setSrAlert] = useState('');
-  const [srStatus, setSrStatus] = useState('');
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
   const vijayawadaSnapshotRef = useRef<RouteSnapshot | null>(null);
   const vijayawadaWeatherRef = useRef<WeatherSnapshot | null>(null);
   const activeScenarioRef = useRef<ScenarioPack | null>(null);
-  activeScenarioRef.current = activeScenario;
+  useEffect(() => {
+    activeScenarioRef.current = activeScenario;
+  }, [activeScenario]);
   const geminiCacheRef = useRef<GeminiCacheSnapshot | null>(null);
 
   const {
@@ -83,12 +80,11 @@ export function App() {
     setActiveTab,
   });
 
-  const { liveWeatherRef, liveStatusText, setLiveStatusText, loadLiveAndhraFeed } =
-    useLiveHazards({
-      onlineMode,
-      liveWeatherEnabled,
-      weatherRef,
-    });
+  const { liveWeatherRef, liveStatusText, setLiveStatusText, loadLiveAndhraFeed } = useLiveHazards({
+    onlineMode,
+    liveWeatherEnabled,
+    weatherRef,
+  });
 
   const {
     autoPlayActive,
@@ -179,7 +175,14 @@ export function App() {
     }, TICK_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [routesStatus, onlineMode, liveWeatherEnabled, executeBenchmark, advanceAutoPlayOnTick]);
+  }, [
+    routesStatus,
+    onlineMode,
+    liveWeatherEnabled,
+    liveWeatherRef,
+    executeBenchmark,
+    advanceAutoPlayOnTick,
+  ]);
 
   const handleStartPause = () => {
     if (routesStatus !== 'ready') return;
@@ -251,7 +254,6 @@ export function App() {
       setEventPickerOpen(false);
     } catch (err) {
       console.error('Failed to load replay scenario:', err);
-      setSrAlert('Replay scenario snapshot failed to load.');
     } finally {
       setLoadingReplay(false);
     }
@@ -275,7 +277,9 @@ export function App() {
     setSimState(fresh);
     setActiveTab('overview');
     setAutoPlayActive(true);
-    setAutoPlayStage('Auto-Play: Wave 1 & GGH Hospital vs Benz Circle Depot -> Waiting for demo flood');
+    setAutoPlayStage(
+      'Auto-Play: Wave 1 & GGH Hospital vs Benz Circle Depot -> Waiting for demo flood'
+    );
   };
 
   const handleSpeedChange = (speed: number) => {
@@ -394,11 +398,7 @@ export function App() {
     );
   };
 
-  const handleSubmitFloodPhoto = async (
-    base64Data: string,
-    mimeType: string,
-    fileName: string
-  ) => {
+  const handleSubmitFloodPhoto = async (base64Data: string, mimeType: string, fileName: string) => {
     const targetShape = (activeScenario?.floodShapes ?? SAVED_FLOOD_SHAPES)[0];
     const analysis = await analyzeFloodPhotoInput({
       base64Data,
@@ -424,27 +424,18 @@ export function App() {
   const routeProvider = snapshot ? snapshot.provider : null;
 
   const commanderHead = simState.commanderQueue[0] ?? null;
-  useEffect(() => {
-    if (!commanderHead) return;
-    setSrAlert(
-      `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. ` +
-        `The safest option (${commanderHead.safestAction}) is applied after 20 seconds.`
-    );
-  }, [commanderHead?.id]);
+  const srAlert = commanderHead
+    ? `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. ` +
+      `The safest option (${commanderHead.safestAction}) is applied after 20 seconds.`
+    : '';
 
   const floodCount = simState.activeFloods.length;
   const latestFloodName = simState.activeFloods[floodCount - 1]?.name;
-  useEffect(() => {
-    setSrStatus(
-      floodCount > 0 && latestFloodName
-        ? `Flood zone active: ${latestFloodName}. Routes are being checked.`
-        : ''
-    );
-  }, [floodCount, latestFloodName]);
-
-  useEffect(() => {
-    if (benchmarkReport) setSrStatus('Benchmark finished. Results are in the Benchmark tab.');
-  }, [benchmarkReport]);
+  const srStatus = benchmarkReport
+    ? 'Benchmark finished. Results are in the Benchmark tab.'
+    : floodCount > 0 && latestFloodName
+      ? `Flood zone active: ${latestFloodName}. Routes are being checked.`
+      : '';
 
   return (
     <div className="h-screen w-screen flex flex-col bg-surface text-on-surface overflow-hidden">
@@ -496,7 +487,10 @@ export function App() {
         aria-label="Relief operations"
         className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr]"
       >
-        <section aria-label="Map of trucks, Regional Suppliers, relief sites and flood zones" className="min-h-[340px] h-full">
+        <section
+          aria-label="Map of trucks, Regional Suppliers, relief sites and flood zones"
+          className="min-h-[340px] h-full"
+        >
           <ErrorBoundary label="Map View">
             <MapView
               suppliers={simState.suppliers}
@@ -548,10 +542,7 @@ export function App() {
         </div>
       </main>
 
-      <CommanderDock
-        queue={simState.commanderQueue}
-        onResolve={handleCommanderResolve}
-      />
+      <CommanderDock queue={simState.commanderQueue} onResolve={handleCommanderResolve} />
 
       <EventPickerModal
         open={eventPickerOpen}
