@@ -25,6 +25,9 @@ export interface LiveGdacsAlert {
   lat: number;
   lng: number;
   date: string;
+  fromDate: string;
+  toDate: string;
+  status: 'Active' | 'Recent (ended)';
   url: string;
 }
 
@@ -90,15 +93,25 @@ export async function handleLiveHazardsProxy(params: {
       : 80.648;
 
   const doFetch = params.fetchImpl ?? fetch;
-  const fetchedAt = new Date().toISOString();
+  const nowMs = params.nowMs ?? Date.now();
+  const fetchedAt = new Date(nowMs).toISOString();
   const errors: string[] = [];
+
+  const todayUtcMs = Date.UTC(
+    new Date(nowMs).getUTCFullYear(),
+    new Date(nowMs).getUTCMonth(),
+    new Date(nowMs).getUTCDate()
+  );
+  const windowStartMs = todayUtcMs - 14 * 86_400_000;
+  const activeCutoffMs = todayUtcMs - 2 * 86_400_000;
+  const fromDateParam = new Date(windowStartMs).toISOString().slice(0, 10);
+  const toDateParam = new Date(todayUtcMs).toISOString().slice(0, 10);
 
   const lats = points.map((p) => p.lat).join(',');
   const lngs = points.map((p) => p.lng).join(',');
   const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=precipitation,rain&timezone=Asia/Kolkata`;
   const floodUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${centerLat}&longitude=${centerLng}&daily=river_discharge&forecast_days=2`;
-  const gdacsUrl =
-    'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=FL,TC&alertlevel=Orange;Red';
+  const gdacsUrl = `https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=FL,TC&alertlevel=Orange;Red&fromdate=${fromDateParam}&todate=${toDateParam}`;
 
   const [wxRes, flRes, gdRes] = await Promise.allSettled([
     doFetch(weatherUrl, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
@@ -174,23 +187,43 @@ export async function handleLiveHazardsProxy(params: {
             geometry?: { coordinates?: [number, number] };
           }>;
         };
-        gdacs = (gdData.features ?? []).slice(0, 10).map((f, idx) => {
-          const id = String(f.properties?.eventid ?? idx);
-          const type = f.properties?.eventtype ?? 'FL';
-          return {
-            id,
-            name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
-            type,
-            alertLevel: f.properties?.alertlevel ?? 'Orange',
-            country: f.properties?.country ?? 'Unknown',
-            lng: f.geometry?.coordinates?.[0] ?? centerLng,
-            lat: f.geometry?.coordinates?.[1] ?? centerLat,
-            date: (f.properties?.todate ?? f.properties?.fromdate ?? '').slice(0, 10),
-            url:
-              f.properties?.url?.report ??
-              `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`,
-          };
-        });
+        gdacs = (gdData.features ?? [])
+          .map((f, idx) => {
+            const id = String(f.properties?.eventid ?? idx);
+            const type = f.properties?.eventtype ?? 'FL';
+            const rawFrom = (f.properties?.fromdate ?? f.properties?.todate ?? '').slice(0, 10);
+            const rawTo = (f.properties?.todate ?? f.properties?.fromdate ?? '').slice(0, 10);
+            const toMs = rawTo ? Date.parse(`${rawTo}T00:00:00Z`) : NaN;
+            if (!Number.isFinite(toMs) || toMs < windowStartMs) {
+              return null;
+            }
+            const status: 'Active' | 'Recent (ended)' =
+              toMs >= activeCutoffMs ? 'Active' : 'Recent (ended)';
+            return {
+              id,
+              name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
+              type,
+              alertLevel: f.properties?.alertlevel ?? 'Orange',
+              country: f.properties?.country ?? 'Unknown',
+              lng: f.geometry?.coordinates?.[0] ?? centerLng,
+              lat: f.geometry?.coordinates?.[1] ?? centerLat,
+              date: rawTo,
+              fromDate: rawFrom || rawTo,
+              toDate: rawTo,
+              status,
+              url:
+                f.properties?.url?.report ??
+                `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`,
+              _toMs: toMs,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+          .sort((a, b) => {
+            if (a.status !== b.status) return a.status === 'Active' ? -1 : 1;
+            return b._toMs - a._toMs;
+          })
+          .slice(0, 10)
+          .map(({ _toMs: _, ...alert }) => alert);
       } catch {
         errors.push('GDACS alerts: invalid JSON');
       }

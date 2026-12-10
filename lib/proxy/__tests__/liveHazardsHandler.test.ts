@@ -39,6 +39,7 @@ describe('handleLiveHazardsProxy', () => {
       ip: '10.10.1.1',
       body: { points: [{ id: 'p1', name: 'GGH Central', lat: 16.512, lng: 80.633 }] },
       fetchImpl,
+      nowMs: Date.parse('2026-12-10T12:00:00Z'),
     });
 
     expect(res.status).toBe(200);
@@ -48,6 +49,88 @@ describe('handleLiveHazardsProxy', () => {
     expect(body.dischargeM3s).toBe(18.7);
     expect(body.gdacs).toHaveLength(1);
     expect(body.gdacs?.[0].name).toBe('Godavari Basin Flood');
+    expect(body.gdacs?.[0].status).toBe('Active');
+  });
+
+  it('filters GDACS to 14-day window, labels Active vs Recent (ended), and sorts Active first', async () => {
+    let requestedGdacsUrl = '';
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('flood-api.open-meteo.com')) {
+        return mockResponse(200, { daily: { river_discharge: [5.5] } });
+      }
+      if (url.includes('api.open-meteo.com')) {
+        return mockResponse(200, [{ current: { rain: 0 } }]);
+      }
+      requestedGdacsUrl = url;
+      return mockResponse(200, {
+        features: [
+          {
+            properties: {
+              eventid: 1,
+              eventtype: 'TC',
+              name: 'Old Cyclone (October)',
+              alertlevel: 'Red',
+              country: 'India',
+              fromdate: '2026-10-20T00:00:00',
+              todate: '2026-10-25T00:00:00',
+            },
+            geometry: { coordinates: [80.5, 16.0] },
+          },
+          {
+            properties: {
+              eventid: 2,
+              eventtype: 'FL',
+              name: 'Ended Recent Flood',
+              alertlevel: 'Orange',
+              country: 'India',
+              fromdate: '2026-12-01T00:00:00',
+              todate: '2026-12-05T00:00:00',
+            },
+            geometry: { coordinates: [81.0, 16.5] },
+          },
+          {
+            properties: {
+              eventid: 3,
+              eventtype: 'FL',
+              name: 'Ongoing Coastal Flood',
+              alertlevel: 'Red',
+              country: 'India',
+              fromdate: '2026-12-08T00:00:00',
+              todate: '2026-12-10T00:00:00',
+            },
+            geometry: { coordinates: [80.8, 16.4] },
+          },
+        ],
+      });
+    };
+
+    const res = await handleLiveHazardsProxy({
+      ip: '10.10.1.50',
+      body: {},
+      fetchImpl,
+      nowMs: Date.parse('2026-12-10T12:00:00Z'),
+    });
+
+    expect(res.status).toBe(200);
+    expect(requestedGdacsUrl).toContain('fromdate=2026-11-26');
+    expect(requestedGdacsUrl).toContain('todate=2026-12-10');
+    const body = res.body as LiveHazardsApiResponse;
+    expect(body.gdacs).toHaveLength(2);
+    expect(body.gdacs?.[0]).toMatchObject({
+      id: '3',
+      name: 'Ongoing Coastal Flood',
+      status: 'Active',
+      fromDate: '2026-12-08',
+      toDate: '2026-12-10',
+    });
+    expect(body.gdacs?.[1]).toMatchObject({
+      id: '2',
+      name: 'Ended Recent Flood',
+      status: 'Recent (ended)',
+      fromDate: '2026-12-01',
+      toDate: '2026-12-05',
+    });
   });
 
   it('returns null and error entry when one feed fails (never 0)', async () => {

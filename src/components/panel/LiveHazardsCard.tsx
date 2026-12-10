@@ -18,6 +18,12 @@ function formatFetchedTime(iso: string): string {
   return d.toISOString().slice(11, 16) + ' UTC';
 }
 
+function formatDateRange(fromDate: string, toDate: string): string {
+  if (!fromDate && !toDate) return '';
+  if (!fromDate || fromDate === toDate) return toDate || fromDate;
+  return `${fromDate} to ${toDate}`;
+}
+
 export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCardProps) {
   if (!feed) return null;
 
@@ -25,6 +31,7 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
   const apAlerts = gdacsList
     ? gdacsList.filter((ev) => isNearAndhraPradesh(ev.lat, ev.lng, ev.country))
     : [];
+  const activeCount = gdacsList ? gdacsList.filter((ev) => ev.status === 'Active').length : 0;
 
   return (
     <section
@@ -110,34 +117,58 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
             {feed.errors.find((e) => e.toLowerCase().includes('gdacs')) ?? 'feed unreachable'})
           </div>
         ) : gdacsList.length === 0 ? (
-          <div className="text-on-surface-muted">No active Orange/Red GDACS events globally.</div>
+          <div className="text-on-surface-muted">
+            No active or recent Orange/Red GDACS events in the last 14 days.
+          </div>
         ) : (
-          <ul className="space-y-1 max-h-[140px] overflow-y-auto pr-0.5">
-            {gdacsList.map((ev) => (
-              <li
-                key={ev.id}
-                className="flex items-center justify-between gap-2 border-b border-outline/60 pb-1 last:border-b-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <div className="text-on-surface font-medium truncate">
-                    [{ev.type}] {ev.name}
-                  </div>
-                  <div className="font-mono text-[10px] text-on-surface-muted">
-                    {ev.alertLevel} | {ev.country} {ev.date ? `| ${ev.date}` : ''}
-                  </div>
-                </div>
-                <a
-                  href={ev.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-mono text-[10px] text-primary hover:underline inline-flex items-center gap-0.5 shrink-0"
-                >
-                  <span>Source</span>
-                  <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-1">
+            {activeCount === 0 && (
+              <div className="font-mono text-[10px] text-on-surface-muted">
+                No active flood or cyclone alerts
+              </div>
+            )}
+            <ul className="space-y-1 max-h-[140px] overflow-y-auto pr-0.5">
+              {gdacsList.map((ev) => {
+                const range = formatDateRange(ev.fromDate, ev.toDate || ev.date);
+                return (
+                  <li
+                    key={ev.id}
+                    className="flex items-center justify-between gap-2 border-b border-outline/60 pb-1 last:border-b-0 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={`font-mono text-[9px] px-1 py-0.25 rounded-sm shrink-0 ${
+                            ev.status === 'Active'
+                              ? 'bg-danger-container text-on-danger-container border border-danger/60'
+                              : 'bg-surface text-on-surface-muted border border-outline'
+                          }`}
+                        >
+                          {ev.status}
+                        </span>
+                        <span className="text-on-surface font-medium truncate">
+                          [{ev.type}] {ev.name}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10px] text-on-surface-muted">
+                        {ev.alertLevel} | {ev.country}
+                        {range ? ` | ${range}` : ''}
+                      </div>
+                    </div>
+                    <a
+                      href={ev.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-mono text-[10px] text-primary hover:underline inline-flex items-center gap-0.5 shrink-0"
+                    >
+                      <span>Source</span>
+                      <ExternalLink className="w-2.5 h-2.5" aria-hidden="true" />
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
       </div>
     </section>
