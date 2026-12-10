@@ -22,7 +22,7 @@ interface RightPanelProps {
   onlineMode: boolean;
   liveWeatherEnabled: boolean;
   onToggleLiveWeather: () => void;
-  onSubmitNeed: (text: string) => Promise<void>;
+  onSubmitNeed: (text: string) => Promise<boolean | void>;
   lastIntakeNotice: string | null;
   benchmarkReport: BenchmarkReport | null;
   benchmarkRunning: boolean;
@@ -33,7 +33,10 @@ interface RightPanelProps {
   autoPlayStage: string | null;
   dataSources?: ScenarioDataSource[];
   dischargeTimeline?: DischargePoint[];
-  onSubmitVoiceAudio?: (base64Data: string, mimeType: string) => Promise<void>;
+  onSubmitVoiceAudio?: (
+    base64Data: string,
+    mimeType: string
+  ) => Promise<{ ok: boolean; transcript?: string } | void>;
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
   liveStatusText?: string | null;
   liveFeed?: LiveHazardsFeed | null;

@@ -403,32 +403,45 @@ export function App() {
     }));
   };
 
-  const handleSubmitNeed = async (text: string) => {
-    const parsed = await parseReliefNeedInput({
+  const handleSubmitNeed = async (text: string): Promise<boolean> => {
+    const result = await parseReliefNeedInput({
       text,
       sites: simState.sites,
       onlineMode: onlineMode && !rateLimited,
       geminiCache: geminiCacheRef.current,
       onRateLimit: () => setRateLimited(true),
     });
-    setSimState((prev) => addAdHocOrder(prev, parsed));
+    if (!result.ok) {
+      setLastIntakeNotice(result.message);
+      return false;
+    }
+    setSimState((prev) => addAdHocOrder(prev, result.order));
     setLastIntakeNotice(
-      `Added order (${parsed.source}): ${parsed.siteName}, ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''})`
+      `Added order (${result.order.source}): ${result.order.siteName}, ${result.order.quantity} ${result.order.item} (${result.order.peopleCount} people${result.order.urgent ? ', urgent' : ''})`
     );
+    return true;
   };
 
-  const handleSubmitVoiceAudio = async (base64Data: string, mimeType: string) => {
-    const { transcript, parsed } = await parseVoiceOrderInput({
+  const handleSubmitVoiceAudio = async (
+    base64Data: string,
+    mimeType: string
+  ): Promise<{ ok: boolean; transcript?: string }> => {
+    const result = await parseVoiceOrderInput({
       base64Data,
       mimeType,
       sites: simState.sites,
       onlineMode: onlineMode && !rateLimited,
       onRateLimit: () => setRateLimited(true),
     });
-    setSimState((prev) => addAdHocOrder(prev, parsed));
+    if (!result.ok) {
+      setLastIntakeNotice(result.message);
+      return { ok: false, transcript: result.transcript };
+    }
+    setSimState((prev) => addAdHocOrder(prev, result.parsed));
     setLastIntakeNotice(
-      `Voice order (${parsed.source}): "${transcript}" -> ${parsed.siteName}, ${parsed.quantity} ${parsed.item}`
+      `Voice order (${result.parsed.source}): "${result.transcript}" -> ${result.parsed.siteName}, ${result.parsed.quantity} ${result.parsed.item}`
     );
+    return { ok: true, transcript: result.transcript };
   };
 
   const handleSubmitFloodPhoto = async (base64Data: string, mimeType: string, fileName: string) => {
@@ -440,7 +453,11 @@ export function App() {
       onlineMode: onlineMode && !rateLimited,
       onRateLimit: () => setRateLimited(true),
     });
-    if (analysis.flooded && targetShape) {
+    if (!analysis.ok) {
+      setLastIntakeNotice(analysis.summary);
+      return;
+    }
+    if (analysis.flooded && analysis.confidence >= 0.7 && targetShape) {
       await triggerFloodWithOptionalOnlineRouting({
         id: `fl_photo_${Date.now()}`,
         name: `Photo: ${targetShape.name}`,
@@ -449,8 +466,18 @@ export function App() {
         polygon: targetShape.polygon,
         createdAtSimSec: simState.simTimeSec,
       });
+      setLastIntakeNotice(
+        `Photo-to-Reroute (${analysis.source}, conf ${analysis.confidence.toFixed(2)}): ${analysis.summary}`
+      );
+      return;
     }
-    setLastIntakeNotice(`Photo-to-Reroute (${analysis.source}): ${analysis.summary}`);
+    if (analysis.flooded) {
+      setLastIntakeNotice(
+        `Photo check (${analysis.source}): ${analysis.summary} (confidence ${analysis.confidence.toFixed(2)} < 0.70, no flood injected)`
+      );
+      return;
+    }
+    setLastIntakeNotice(`Photo check (${analysis.source}): No flooding detected. ${analysis.summary}`);
   };
 
   const routeCount = snapshot ? Object.keys(snapshot.pairs).length : 0;

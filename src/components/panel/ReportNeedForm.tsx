@@ -5,8 +5,11 @@ interface ReportNeedFormProps {
   onlineMode: boolean;
   lastIntakeNotice: string | null;
   liveStatusText?: string | null;
-  onSubmitNeed: (text: string) => Promise<void>;
-  onSubmitVoiceAudio?: (base64Data: string, mimeType: string) => Promise<void>;
+  onSubmitNeed: (text: string) => Promise<boolean | void>;
+  onSubmitVoiceAudio?: (
+    base64Data: string,
+    mimeType: string
+  ) => Promise<{ ok: boolean; transcript?: string } | void>;
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
 }
 
@@ -22,6 +25,7 @@ export function ReportNeedForm({
   const [submitting, setSubmitting] = useState(false);
   const [recording, setRecording] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -33,12 +37,17 @@ export function ReportNeedForm({
       setRecording(false);
       return;
     }
+    setLocalNotice(null);
+    if (!onlineMode) {
+      setLocalNotice('Voice needs Online mode');
+      return;
+    }
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === 'undefined'
     ) {
-      await onSubmitVoiceAudio('', 'audio/webm');
+      setLocalNotice('Microphone unavailable in this browser');
       return;
     }
     try {
@@ -55,7 +64,13 @@ export function ReportNeedForm({
         reader.onloadend = () => {
           const res = typeof reader.result === 'string' ? reader.result : '';
           const b64 = res.includes(',') ? res.split(',')[1] : '';
-          void onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm');
+          void Promise.resolve(onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm')).then(
+            (outcome) => {
+              if (outcome && !outcome.ok && outcome.transcript) {
+                setNeedText(outcome.transcript);
+              }
+            }
+          );
         };
         reader.readAsDataURL(blob);
       };
@@ -63,7 +78,7 @@ export function ReportNeedForm({
       recorder.start();
       setRecording(true);
     } catch {
-      await onSubmitVoiceAudio('', 'audio/webm');
+      setLocalNotice('Microphone permission denied');
     }
   };
 
@@ -91,10 +106,13 @@ export function ReportNeedForm({
     e.preventDefault();
     const trimmed = needText.trim();
     if (!trimmed || submitting) return;
+    setLocalNotice(null);
     setSubmitting(true);
     try {
-      await onSubmitNeed(trimmed);
-      setNeedText('');
+      const ok = await onSubmitNeed(trimmed);
+      if (ok !== false) {
+        setNeedText('');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -181,7 +199,7 @@ export function ReportNeedForm({
         Describe the site, number of people, item and urgency. The engine computes the quantity.
       </p>
       <div role="status" className="font-mono text-[11px] text-primary">
-        {lastIntakeNotice ?? ''}
+        {localNotice ?? lastIntakeNotice ?? ''}
       </div>
     </section>
   );

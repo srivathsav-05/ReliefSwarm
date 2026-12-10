@@ -313,7 +313,7 @@ const SYSTEM_INSTRUCTIONS: Record<GeminiTask, string> = {
   advisory:
     'Write a 1-2 sentence operational advisory for the Human Commander popup using only the supplied metrics. No em dashes.',
   photo_hazard:
-    'Analyze the uploaded road photo and return ONLY strict JSON: { "flooded": boolean, "severity": "low"|"moderate"|"severe", "summary": string }. Never invent coordinates or em dashes.',
+    'Analyze the uploaded road photo and return ONLY strict JSON: { "flooded": boolean, "confidence": number, "severity": "low"|"moderate"|"severe", "summary": string }. confidence must be between 0 and 1. Never invent coordinates or em dashes.',
   voice_intake:
     'Transcribe/translate this Telugu, Hindi, or English voice relief request and return ONLY strict JSON: { "transcript": string, "site": string, "item": "Water"|"Medkits"|"Food"|"Blankets", "people": integer, "urgent": boolean }. Never output quantity.',
 };

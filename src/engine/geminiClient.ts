@@ -59,14 +59,15 @@ function detectItem(text: string): SupplyItem {
   return 'Water';
 }
 
-/** Deterministically parses a relief request text and computes exact unit quantity. */
+/** Deterministically parses a relief request text and computes exact unit quantity, or null if no known site matches. */
 export function parseOrderDeterministic(
   text: string,
   sites: ReliefSite[],
   source: 'cache' | 'parser' = 'parser'
-): GeminiParsedOrder {
+): GeminiParsedOrder | null {
   const lower = text.toLowerCase();
-  const matchedSite = matchKnownSite(lower, sites) ?? sites[2] ?? sites[0];
+  const matchedSite = matchKnownSite(lower, sites);
+  if (!matchedSite) return null;
   const item = detectItem(lower);
   const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
 
@@ -142,14 +143,18 @@ export function validateWhySentence(sentence: string, allowedNumbers: number[]):
   return true;
 }
 
-/** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser. */
+export type ReliefNeedParseResult =
+  | { ok: true; order: GeminiParsedOrder }
+  | { ok: false; message: string };
+
+/** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser without guessing unknown sites. */
 export async function parseReliefNeedInput(params: {
   text: string;
   sites: ReliefSite[];
   onlineMode: boolean;
   geminiCache: GeminiCacheSnapshot | null;
   onRateLimit: () => void;
-}): Promise<GeminiParsedOrder> {
+}): Promise<ReliefNeedParseResult> {
   const { text, sites, onlineMode, geminiCache, onRateLimit } = params;
   const key = normalizeKey(text);
 
@@ -172,8 +177,19 @@ export async function parseReliefNeedInput(params: {
     };
   };
 
+  const fallbackOrder = (): ReliefNeedParseResult => {
+    const order = fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
+    if (!order) {
+      return {
+        ok: false,
+        message: 'Could not match a known relief site. Include a site name (e.g. Singh Nagar, GGH, Nunna).',
+      };
+    }
+    return { ok: true, order };
+  };
+
   if (!onlineMode) {
-    return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
+    return fallbackOrder();
   }
 
   try {
@@ -191,7 +207,7 @@ export async function parseReliefNeedInput(params: {
 
     if (res.status === 429) {
       onRateLimit();
-      return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
+      return fallbackOrder();
     }
 
     if (res.ok) {
@@ -207,14 +223,17 @@ export async function parseReliefNeedInput(params: {
             validated.urgent
           );
           return {
-            siteId: validated.site.id,
-            siteName: validated.site.name,
-            item: validated.item,
-            peopleCount: validated.people,
-            quantity,
-            urgent: validated.urgent,
-            note: text.trim(),
-            source: 'gemini',
+            ok: true,
+            order: {
+              siteId: validated.site.id,
+              siteName: validated.site.name,
+              item: validated.item,
+              peopleCount: validated.people,
+              quantity,
+              urgent: validated.urgent,
+              note: text.trim(),
+              source: 'gemini',
+            },
           };
         }
       }
@@ -223,7 +242,7 @@ export async function parseReliefNeedInput(params: {
     // Reject invalid Gemini output and fall back to deterministic/cached parser
   }
 
-  return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
+  return fallbackOrder();
 }
 
 /** Returns a validated cached AI explanation or deterministic template why-sentence. */
@@ -267,14 +286,24 @@ export function getCachedOrTemplateWhy(params: {
   return `${chosen.siteName} (${chosen.siteTier}, priority ${chosen.siteValue.toFixed(2)}, ETA ${chosen.etaMinutes.toFixed(1)} min) outranked ${topRejected.siteName} (${topRejected.siteTier}, priority ${topRejected.siteValue.toFixed(2)}, ETA ${topRejected.etaMinutes.toFixed(1)} min).${stopSuffix}`;
 }
 
-export interface PhotoHazardResult {
-  flooded: boolean;
-  severity: 'low' | 'moderate' | 'severe';
-  summary: string;
-  source: 'gemini' | 'cached_fallback';
-}
+export type PhotoHazardResult =
+  | {
+      ok: true;
+      flooded: boolean;
+      confidence: number;
+      severity: 'low' | 'moderate' | 'severe';
+      summary: string;
+      source: 'gemini';
+    }
+  | {
+      ok: false;
+      flooded: false;
+      confidence: 0;
+      summary: string;
+      source: 'offline' | 'error';
+    };
 
-/** Analyzes an uploaded road photo for flooding via Gemini Vision or offline fallback. */
+/** Analyzes an uploaded road photo for flooding via Gemini Vision when online; never fabricates offline floods. */
 export async function analyzeFloodPhotoInput(params: {
   base64Data: string;
   mimeType: string;
@@ -283,130 +312,190 @@ export async function analyzeFloodPhotoInput(params: {
   onRateLimit: () => void;
 }): Promise<PhotoHazardResult> {
   const { base64Data, mimeType, locationHint, onlineMode, onRateLimit } = params;
-  if (onlineMode && base64Data.length > 0) {
-    try {
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          task: 'photo_hazard',
-          prompt: `Road condition photo near ${locationHint || 'relief corridor'}.`,
-          media: { mimeType, data: base64Data },
-        }),
-      });
-      if (res.status === 429) {
-        onRateLimit();
-      } else if (res.ok) {
-        const data = (await res.json()) as { text?: string };
-        const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const obj = JSON.parse(jsonMatch[0]) as {
-            flooded?: unknown;
-            severity?: unknown;
-            summary?: unknown;
+  if (!onlineMode) {
+    return {
+      ok: false,
+      flooded: false,
+      confidence: 0,
+      summary: 'Photo check needs Online mode',
+      source: 'offline',
+    };
+  }
+  if (base64Data.length === 0) {
+    return {
+      ok: false,
+      flooded: false,
+      confidence: 0,
+      summary: 'No photo data provided; no flood injected',
+      source: 'error',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: 'photo_hazard',
+        prompt: `Road condition photo near ${locationHint || 'relief corridor'}.`,
+        media: { mimeType, data: base64Data },
+      }),
+    });
+    if (res.status === 429) {
+      onRateLimit();
+      return {
+        ok: false,
+        flooded: false,
+        confidence: 0,
+        summary: 'Online limit reached; photo check unavailable',
+        source: 'error',
+      };
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { text?: string };
+      const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const obj = JSON.parse(jsonMatch[0]) as {
+          flooded?: unknown;
+          confidence?: unknown;
+          severity?: unknown;
+          summary?: unknown;
+        };
+        const sev =
+          obj.severity === 'low' || obj.severity === 'moderate' || obj.severity === 'severe'
+            ? obj.severity
+            : 'moderate';
+        const confidence =
+          typeof obj.confidence === 'number' && Number.isFinite(obj.confidence)
+            ? Math.max(0, Math.min(1, obj.confidence))
+            : 0;
+        if (typeof obj.flooded === 'boolean' && typeof obj.summary === 'string') {
+          return {
+            ok: true,
+            flooded: obj.flooded,
+            confidence,
+            severity: sev,
+            summary: obj.summary.replace(/\u2014/g, '-').slice(0, 180),
+            source: 'gemini',
           };
-          const sev =
-            obj.severity === 'low' || obj.severity === 'moderate' || obj.severity === 'severe'
-              ? obj.severity
-              : 'moderate';
-          if (typeof obj.flooded === 'boolean' && typeof obj.summary === 'string') {
-            return {
-              flooded: obj.flooded,
-              severity: sev,
-              summary: obj.summary.replace(/\u2014/g, '-').slice(0, 180),
-              source: 'gemini',
-            };
-          }
         }
       }
-    } catch {
-      // Fallback below
     }
+  } catch {
+    // Error handled below without fabricating a flood
   }
 
   return {
-    flooded: true,
-    severity: 'severe',
-    summary: `Offline photo verification (${locationHint || 'corridor'}): standing water detected; activating flood detour polygon.`,
-    source: 'cached_fallback',
+    ok: false,
+    flooded: false,
+    confidence: 0,
+    summary: 'Photo check failed; no flood injected',
+    source: 'error',
   };
 }
 
-/** Transcribes and parses a multilingual voice relief request via Gemini or offline fallback. */
+export type VoiceOrderResult =
+  | { ok: true; transcript: string; parsed: GeminiParsedOrder }
+  | { ok: false; message: string; transcript?: string };
+
+/** Transcribes and parses a multilingual voice relief request via Gemini; never fabricates an order on failure. */
 export async function parseVoiceOrderInput(params: {
   base64Data: string;
   mimeType: string;
   sites: ReliefSite[];
   onlineMode: boolean;
   onRateLimit: () => void;
-}): Promise<{ transcript: string; parsed: GeminiParsedOrder }> {
+}): Promise<VoiceOrderResult> {
   const { base64Data, mimeType, sites, onlineMode, onRateLimit } = params;
-  if (onlineMode && base64Data.length > 0) {
-    try {
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          task: 'voice_intake',
-          prompt: 'Transcribe and translate this relief voice request (Telugu/Hindi/English).',
-          context: { validSites: sites.map((s) => s.name) },
-          media: { mimeType, data: base64Data },
-        }),
-      });
-      if (res.status === 429) {
-        onRateLimit();
-      } else if (res.ok) {
-        const data = (await res.json()) as { text?: string };
-        const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
-        if (jsonMatch) {
-          const obj = JSON.parse(jsonMatch[0]) as {
-            transcript?: unknown;
-            site?: unknown;
-            item?: unknown;
-            people?: unknown;
-            urgent?: unknown;
-          };
-          const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
-          const validItem =
-            obj.item === 'Water' ||
-            obj.item === 'Medkits' ||
-            obj.item === 'Food' ||
-            obj.item === 'Blankets'
-              ? obj.item
-              : null;
-          const peopleCount =
-            typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
-              ? Math.round(obj.people)
-              : null;
-          if (matchedSite && validItem && peopleCount !== null && typeof obj.urgent === 'boolean') {
-            const transcript =
-              typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
-                ? obj.transcript.trim().replace(/\u2014/g, '-')
-                : `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
-            return {
-              transcript,
-              parsed: {
-                siteId: matchedSite.id,
-                siteName: matchedSite.name,
-                item: validItem,
-                peopleCount,
-                quantity: computeDemandQuantity(validItem, peopleCount, obj.urgent),
-                urgent: obj.urgent,
-                note: `Voice (${transcript})`,
-                source: 'gemini',
-              },
-            };
-          }
-        }
-      }
-    } catch {
-      // Fallback below
-    }
+  if (!onlineMode) {
+    return { ok: false, message: 'Voice needs Online mode' };
+  }
+  if (base64Data.length === 0) {
+    return { ok: false, message: 'Recording empty; no order added' };
   }
 
-  const fallbackText = 'Singh Nagar shelter, 300 people, urgent water';
-  return {
-    transcript: `${fallbackText} (offline voice fallback)`,
-    parsed: parseOrderDeterministic(fallbackText, sites, 'parser'),
-  };
+  try {
+    const res = await fetch('/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: 'voice_intake',
+        prompt: 'Transcribe and translate this relief voice request (Telugu/Hindi/English).',
+        context: { validSites: sites.map((s) => s.name) },
+        media: { mimeType, data: base64Data },
+      }),
+    });
+    if (res.status === 429) {
+      onRateLimit();
+      return { ok: false, message: 'Online limit reached; type your request instead' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: 'Voice transcription failed; type your request instead' };
+    }
+    const data = (await res.json()) as { text?: string };
+    const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return { ok: false, message: 'Could not understand voice recording; type your request instead' };
+    }
+    const obj = JSON.parse(jsonMatch[0]) as {
+      transcript?: unknown;
+      site?: unknown;
+      item?: unknown;
+      people?: unknown;
+      urgent?: unknown;
+    };
+    const transcript =
+      typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
+        ? obj.transcript.trim().replace(/\u2014/g, '-')
+        : '';
+    const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
+    const validItem =
+      obj.item === 'Water' ||
+      obj.item === 'Medkits' ||
+      obj.item === 'Food' ||
+      obj.item === 'Blankets'
+        ? obj.item
+        : null;
+    const peopleCount =
+      typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
+        ? Math.round(obj.people)
+        : null;
+
+    if (!matchedSite) {
+      return {
+        ok: false,
+        transcript: transcript || undefined,
+        message: transcript
+          ? `Could not match a site; transcript: '${transcript}'. Edit and add it as text?`
+          : 'Could not match a site from voice recording. Edit and add it as text?',
+      };
+    }
+    if (!validItem || peopleCount === null || typeof obj.urgent !== 'boolean') {
+      return {
+        ok: false,
+        transcript: transcript || undefined,
+        message: transcript
+          ? `Incomplete voice request; transcript: '${transcript}'. Edit and add it as text?`
+          : 'Could not extract item or people count from voice recording.',
+      };
+    }
+
+    const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
+    return {
+      ok: true,
+      transcript: finalTranscript,
+      parsed: {
+        siteId: matchedSite.id,
+        siteName: matchedSite.name,
+        item: validItem,
+        peopleCount,
+        quantity: computeDemandQuantity(validItem, peopleCount, obj.urgent),
+        urgent: obj.urgent,
+        note: `Voice (${finalTranscript})`,
+        source: 'gemini',
+      },
+    };
+  } catch {
+    return { ok: false, message: 'Voice transcription failed; type your request instead' };
+  }
 }

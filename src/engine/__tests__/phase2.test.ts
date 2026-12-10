@@ -67,6 +67,8 @@ describe('Phase 2 Demand config & strict Gemini validation', () => {
       'Singh Nagar shelter, 300 people, urgent water',
       INITIAL_SITES
     );
+    expect(parsed).not.toBeNull();
+    if (!parsed) return;
     expect(parsed.siteId).toBe('site_singhnagar');
     expect(parsed.item).toBe('Water');
     expect(parsed.peopleCount).toBe(300);
