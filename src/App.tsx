@@ -80,7 +80,15 @@ export function App() {
     setActiveTab,
   });
 
-  const { liveWeatherRef, liveStatusText, setLiveStatusText, loadLiveAndhraFeed } = useLiveHazards({
+  const {
+    liveWeatherRef,
+    liveFeed,
+    setLiveFeed,
+    liveRefreshing,
+    liveStatusText,
+    setLiveStatusText,
+    loadLiveAndhraFeed,
+  } = useLiveHazards({
     onlineMode,
     liveWeatherEnabled,
     weatherRef,
@@ -222,14 +230,19 @@ export function App() {
         setLoadingReplay(true);
         try {
           const live = await loadLiveAndhraFeed(pts);
-          if (live.weatherReadings.length > 0) {
+          if (live.weatherReadings && live.weatherReadings.length > 0) {
             fresh.weatherReadings = live.weatherReadings;
           }
-          fresh.weatherSourceLabel = `Live: Open-Meteo + GloFAS (${live.riverDischargeM3s} m3/s) + GDACS (${live.gdacsEvents.length})`;
+          const dischargeLabel =
+            live.riverDischargeM3s !== null ? `${live.riverDischargeM3s} m3/s` : 'unavailable';
+          const gdacsLabel =
+            live.gdacsEvents !== null ? String(live.gdacsEvents.length) : 'unavailable';
+          fresh.weatherSourceLabel = `Live: Open-Meteo + GloFAS (${dischargeLabel}) + GDACS (${gdacsLabel})`;
         } finally {
           setLoadingReplay(false);
         }
       } else {
+        setLiveFeed(null);
         setLiveStatusText(null);
       }
       setSimState(fresh);
@@ -249,6 +262,8 @@ export function App() {
       weatherRef.current = pack.weather;
       setSnapshot(pack.routes);
       setRoutesStatus('ready');
+      setLiveFeed(null);
+      setLiveStatusText(null);
       setSimState(createInitialSimulationState(pack));
       setActiveTab('data');
       setEventPickerOpen(false);
@@ -370,6 +385,24 @@ export function App() {
     setSimState((prev) => resolveCommanderRequest(prev, requestId, action, false));
   };
 
+  const handleRefreshLive = async () => {
+    const pts = (vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      lat: p.lat,
+      lng: p.lng,
+    }));
+    const live = await loadLiveAndhraFeed(pts);
+    const dischargeLabel =
+      live.riverDischargeM3s !== null ? `${live.riverDischargeM3s} m3/s` : 'unavailable';
+    const gdacsLabel = live.gdacsEvents !== null ? String(live.gdacsEvents.length) : 'unavailable';
+    setSimState((prev) => ({
+      ...prev,
+      weatherReadings: live.weatherReadings ?? prev.weatherReadings,
+      weatherSourceLabel: `Live: Open-Meteo + GloFAS (${dischargeLabel}) + GDACS (${gdacsLabel})`,
+    }));
+  };
+
   const handleSubmitNeed = async (text: string) => {
     const parsed = await parseReliefNeedInput({
       text,
@@ -468,6 +501,9 @@ export function App() {
               ? 'Live: Andhra Hazards'
               : 'Vijayawada (Simulated)'
         }
+        isLiveMode={scenarioChoice === 'live-andhra'}
+        liveRefreshing={liveRefreshing}
+        onRefreshLive={() => void handleRefreshLive()}
         onOpenEventPicker={() => setEventPickerOpen(true)}
         onStartPause={handleStartPause}
         onReset={handleReset}
@@ -509,6 +545,7 @@ export function App() {
               mapCenter={activeScenario?.mapCenter}
               mapZoom={activeScenario?.mapZoom}
               floodShapes={activeScenario?.floodShapes}
+              gdacsEvents={scenarioChoice === 'live-andhra' ? liveFeed?.gdacsEvents : null}
               onCloseInjectFlood={() => setInjectFloodOpen(false)}
               onInjectSavedFlood={handleInjectSavedFlood}
               onInjectDrawnFlood={handleInjectDrawnFlood}
@@ -537,6 +574,9 @@ export function App() {
               onSubmitVoiceAudio={handleSubmitVoiceAudio}
               onSubmitFloodPhoto={handleSubmitFloodPhoto}
               liveStatusText={liveStatusText}
+              liveFeed={scenarioChoice === 'live-andhra' ? liveFeed : null}
+              liveRefreshing={liveRefreshing}
+              onRefreshLive={() => void handleRefreshLive()}
             />
           </ErrorBoundary>
         </div>
@@ -561,7 +601,13 @@ export function App() {
         scenarioFooterText={
           activeScenario
             ? 'Census 2011 + Open-Meteo (2023) + GloFAS + OSM Overpass | Fleet & stock: Simulated'
-            : undefined
+            : scenarioChoice === 'live-andhra'
+              ? `Live data: Open-Meteo, GloFAS, GDACS, fetched ${
+                  liveFeed?.fetchedAt
+                    ? new Date(liveFeed.fetchedAt).toISOString().slice(11, 16)
+                    : '--:--'
+                }`
+              : undefined
         }
       />
     </div>

@@ -1,4 +1,5 @@
 import type { BenchmarkReport } from '../engine/benchmark';
+import type { LiveHazardsFeed } from '../engine/liveHazards';
 import type { DischargePoint, ScenarioDataSource, SimulationState } from '../types/domain';
 import { AgentFeed } from './panel/AgentFeed';
 import { BenchmarkPreview } from './panel/BenchmarkPreview';
@@ -6,6 +7,7 @@ import { BenchmarkTab } from './panel/BenchmarkTab';
 import { DataTab } from './panel/DataTab';
 import { DecisionCard } from './panel/DecisionCard';
 import { KpiStrip } from './panel/KpiStrip';
+import { LiveHazardsCard } from './panel/LiveHazardsCard';
 import { OrdersTab } from './panel/OrdersTab';
 import { PanelTabs } from './panel/PanelTabs';
 import { ReportNeedForm } from './panel/ReportNeedForm';
@@ -34,6 +36,9 @@ interface RightPanelProps {
   onSubmitVoiceAudio?: (base64Data: string, mimeType: string) => Promise<void>;
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
   liveStatusText?: string | null;
+  liveFeed?: LiveHazardsFeed | null;
+  liveRefreshing?: boolean;
+  onRefreshLive?: () => void;
 }
 
 export function RightPanel({
@@ -55,6 +60,9 @@ export function RightPanel({
   onSubmitVoiceAudio,
   onSubmitFloodPhoto,
   liveStatusText,
+  liveFeed,
+  liveRefreshing = false,
+  onRefreshLive,
 }: RightPanelProps) {
   const activeTrucks = state.trucks.filter((t) => t.status !== 'idle').length;
   const deliveredOrders = state.orders.filter((o) => o.status === 'delivered').length;
@@ -116,6 +124,13 @@ export function RightPanel({
       >
         {activeTab === 'overview' && (
           <>
+            {liveFeed && onRefreshLive && (
+              <LiveHazardsCard
+                feed={liveFeed}
+                refreshing={liveRefreshing}
+                onRefresh={onRefreshLive}
+              />
+            )}
             <ReportNeedForm
               onlineMode={onlineMode}
               lastIntakeNotice={lastIntakeNotice}

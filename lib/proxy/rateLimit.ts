@@ -16,6 +16,8 @@ const IP_LIMIT_PER_MIN = 5;
 const serviceMinuteBuckets = new Map<ProxyService, number[]>();
 const serviceDayBuckets = new Map<ProxyService, { dayKey: string; count: number }>();
 const ipMinuteBuckets = new Map<string, number[]>();
+const liveHazardsIpBuckets = new Map<string, number[]>();
+const LIVE_HAZARDS_IP_LIMIT_PER_MIN = 10;
 
 function utcDayKey(nowMs: number): string {
   return new Date(nowMs).toISOString().slice(0, 10);
@@ -29,6 +31,23 @@ export interface RateLimitResult {
   allowed: boolean;
   status: number;
   message?: string;
+}
+
+export function checkLiveHazardsRateLimit(ip: string, nowMs = Date.now()): RateLimitResult {
+  const minuteCutoff = nowMs - 60_000;
+  const cleanIp = ip.trim() || 'unknown';
+  const timestamps = pruneOlderThan(liveHazardsIpBuckets.get(cleanIp) ?? [], minuteCutoff);
+  if (timestamps.length >= LIVE_HAZARDS_IP_LIMIT_PER_MIN) {
+    liveHazardsIpBuckets.set(cleanIp, timestamps);
+    return {
+      allowed: false,
+      status: 429,
+      message: 'Live hazards rate limit reached (10/min per IP), using previous data',
+    };
+  }
+  timestamps.push(nowMs);
+  liveHazardsIpBuckets.set(cleanIp, timestamps);
+  return { allowed: true, status: 200 };
 }
 
 export function checkAndRecordRateLimit(

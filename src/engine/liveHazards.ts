@@ -1,120 +1,97 @@
+import type { LiveGdacsAlert, LiveHazardsApiResponse } from '../../lib/proxy/liveHazardsHandler';
 import type { WeatherHazardReading } from '../types/domain';
 import { rainMmToRisk } from './weather';
 
-export interface GdacsEventItem {
-  id: string;
-  eventType: string;
-  name: string;
-  alertLevel: string;
-  country: string;
-  lat: number;
-  lng: number;
-}
+export type { LiveGdacsAlert };
 
 export interface LiveHazardsFeed {
   fetchedAt: string;
-  source: 'live' | 'cached_fallback';
-  weatherReadings: WeatherHazardReading[];
-  riverDischargeM3s: number;
-  gdacsEvents: GdacsEventItem[];
+  source: 'live' | 'partial' | 'unavailable';
+  weatherReadings: WeatherHazardReading[] | null;
+  riverDischargeM3s: number | null;
+  gdacsEvents: LiveGdacsAlert[] | null;
+  errors: string[];
   summaryText: string;
 }
 
-/** Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS alerts with fallback. */
+/** Fetches current Open-Meteo rainfall, GloFAS discharge, and GDACS alerts via /api/live-hazards. */
 export async function fetchLiveHazardsFeed(params: {
   points: Array<{ id: string; name: string; lat: number; lng: number }>;
   centerLat: number;
   centerLng: number;
+  fetchImpl?: typeof fetch;
 }): Promise<LiveHazardsFeed> {
-  const { points, centerLat, centerLng } = params;
-  const fetchedAt = new Date().toISOString();
+  const { points, centerLat, centerLng, fetchImpl } = params;
+  const doFetch = fetchImpl ?? fetch;
 
   try {
-    const lats = points.map((p) => p.lat).join(',');
-    const lngs = points.map((p) => p.lng).join(',');
-    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lngs}&current=precipitation,rain&timezone=Asia/Kolkata`;
-    const floodUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${centerLat}&longitude=${centerLng}&daily=river_discharge&forecast_days=2`;
-    const gdacsUrl =
-      'https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=FL,TC&alertlevel=Orange;Red';
+    const res = await doFetch('/api/live-hazards', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ points, centerLat, centerLng }),
+      signal: AbortSignal.timeout(9000),
+    });
 
-    const [wxRes, flRes, gdRes] = await Promise.allSettled([
-      fetch(weatherUrl, { signal: AbortSignal.timeout(7000) }),
-      fetch(floodUrl, { signal: AbortSignal.timeout(7000) }),
-      fetch(gdacsUrl, { signal: AbortSignal.timeout(7000) }),
-    ]);
-
-    let weatherReadings: WeatherHazardReading[] = [];
-    if (wxRes.status === 'fulfilled' && wxRes.value.ok) {
-      const raw = (await wxRes.value.json()) as unknown;
-      const arr = Array.isArray(raw) ? raw : [raw];
-      weatherReadings = points.map((pt, idx) => {
-        const entry = arr[idx] as
-          { current?: { precipitation?: number; rain?: number } } | undefined;
-        const mm = Number((entry?.current?.rain ?? entry?.current?.precipitation ?? 0).toFixed(2));
-        return {
-          pointId: pt.id,
-          pointName: pt.name,
-          lat: pt.lat,
-          lng: pt.lng,
-          precipitationMm: mm,
-          risk: rainMmToRisk(mm),
-        };
-      });
-    }
-
-    let riverDischargeM3s = 0;
-    if (flRes.status === 'fulfilled' && flRes.value.ok) {
-      const flData = (await flRes.value.json()) as {
-        daily?: { river_discharge?: Array<number | null> };
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      const reason = errBody.error ?? `HTTP ${res.status}`;
+      return {
+        fetchedAt: new Date().toISOString(),
+        source: 'unavailable',
+        weatherReadings: null,
+        riverDischargeM3s: null,
+        gdacsEvents: null,
+        errors: [`/api/live-hazards: ${reason}`],
+        summaryText: `Live feeds unavailable (${reason}).`,
       };
-      const vals = (flData.daily?.river_discharge ?? []).filter(
-        (v): v is number => typeof v === 'number' && Number.isFinite(v)
-      );
-      if (vals.length > 0) riverDischargeM3s = Number(Math.max(...vals).toFixed(2));
     }
 
-    let gdacsEvents: GdacsEventItem[] = [];
-    if (gdRes.status === 'fulfilled' && gdRes.value.ok) {
-      const gdData = (await gdRes.value.json()) as {
-        features?: Array<{
-          properties?: {
-            eventid?: number | string;
-            eventtype?: string;
-            name?: string;
-            alertlevel?: string;
-            country?: string;
-          };
-          geometry?: { coordinates?: [number, number] };
-        }>;
-      };
-      gdacsEvents = (gdData.features ?? []).slice(0, 5).map((f, idx) => ({
-        id: String(f.properties?.eventid ?? idx),
-        eventType: f.properties?.eventtype ?? 'FL',
-        name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
-        alertLevel: f.properties?.alertlevel ?? 'Orange',
-        country: f.properties?.country ?? 'Global',
-        lng: f.geometry?.coordinates?.[0] ?? centerLng,
-        lat: f.geometry?.coordinates?.[1] ?? centerLat,
-      }));
-    }
+    const data = (await res.json()) as LiveHazardsApiResponse;
+    const weatherReadings: WeatherHazardReading[] | null = data.rain
+      ? data.rain.map((r) => ({
+          pointId: r.id,
+          pointName: r.name,
+          lat: r.lat,
+          lng: r.lng,
+          precipitationMm: r.mmPerHour,
+          risk: rainMmToRisk(r.mmPerHour),
+        }))
+      : null;
 
-    const peakRain = weatherReadings.reduce((m, r) => Math.max(m, r.precipitationMm), 0);
+    const rainText = weatherReadings
+      ? `rain peak ${weatherReadings.reduce((m, r) => Math.max(m, r.precipitationMm), 0).toFixed(1)} mm/h`
+      : 'rain unavailable';
+    const dischargeText =
+      data.dischargeM3s !== null
+        ? `GloFAS ${data.dischargeM3s.toFixed(1)} m3/s`
+        : 'GloFAS unavailable';
+    const gdacsText =
+      data.gdacs !== null ? `${data.gdacs.length} GDACS alerts` : 'GDACS unavailable';
+
+    const okCount =
+      (weatherReadings !== null ? 1 : 0) +
+      (data.dischargeM3s !== null ? 1 : 0) +
+      (data.gdacs !== null ? 1 : 0);
+
     return {
-      fetchedAt,
-      source: weatherReadings.length > 0 ? 'live' : 'cached_fallback',
+      fetchedAt: data.fetchedAt,
+      source: okCount === 3 ? 'live' : okCount > 0 ? 'partial' : 'unavailable',
       weatherReadings,
-      riverDischargeM3s,
-      gdacsEvents,
-      summaryText: `Live Open-Meteo peak ${peakRain.toFixed(1)} mm/h, GloFAS ${riverDischargeM3s.toFixed(1)} m3/s, ${gdacsEvents.length} GDACS alerts.`,
+      riverDischargeM3s: data.dischargeM3s,
+      gdacsEvents: data.gdacs,
+      errors: data.errors ?? [],
+      summaryText: `Live: ${rainText}, ${dischargeText}, ${gdacsText}.`,
     };
-  } catch {
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'network error';
     return {
-      fetchedAt,
-      source: 'cached_fallback',
-      weatherReadings: [],
-      riverDischargeM3s: 0,
-      gdacsEvents: [],
-      summaryText: 'Live hazard feeds unreachable; using cached offline hazard snapshot.',
+      fetchedAt: new Date().toISOString(),
+      source: 'unavailable',
+      weatherReadings: null,
+      riverDischargeM3s: null,
+      gdacsEvents: null,
+      errors: [`/api/live-hazards: ${reason}`],
+      summaryText: `Live feeds unavailable (${reason}).`,
     };
   }
 }

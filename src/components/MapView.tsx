@@ -15,6 +15,7 @@ import {
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { VIJAYAWADA_CENTER } from '../data/vijayawada';
 import { clampFloodPolygon } from '../engine/floodReroute';
+import type { LiveGdacsAlert } from '../engine/liveHazards';
 import type {
   ActiveFlood,
   FloodShape,
@@ -42,6 +43,7 @@ interface MapViewProps {
   mapCenter?: LatLng;
   mapZoom?: number;
   floodShapes?: FloodShape[];
+  gdacsEvents?: LiveGdacsAlert[] | null;
   onCloseInjectFlood: () => void;
   onInjectSavedFlood: (shapeId: string) => void;
   onInjectDrawnFlood: (polygon: LngLat[]) => void;
@@ -87,6 +89,21 @@ function createSupplierIcon(): L.DivIcon {
   });
 }
 
+function createGdacsIcon(alertLevel: string): L.DivIcon {
+  const color =
+    alertLevel.toLowerCase() === 'red'
+      ? '#EF4444'
+      : alertLevel.toLowerCase() === 'orange'
+        ? '#F59E0B'
+        : '#22D3EE';
+  return L.divIcon({
+    className: 'truck-div-icon',
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: `<div style="width:24px;height:24px;border-radius:9999px;background:#0B0F17;border:2px solid ${color};display:flex;align-items:center;justify-content:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></div>`,
+  });
+}
+
 function DrawClickHandler({
   enabled,
   onAddPoint,
@@ -124,6 +141,7 @@ export function MapView({
   mapCenter = VIJAYAWADA_CENTER,
   mapZoom = 13,
   floodShapes = SAVED_FLOOD_SHAPES,
+  gdacsEvents = null,
   onCloseInjectFlood,
   onInjectSavedFlood,
   onInjectDrawnFlood,
@@ -374,6 +392,40 @@ export function MapView({
             </CircleMarker>
           );
         })}
+
+        {/* GDACS live hazard alert markers */}
+        {gdacsEvents &&
+          gdacsEvents.map((ev) => (
+            <Marker
+              key={`gdacs_${ev.id}`}
+              position={[ev.lat, ev.lng]}
+              icon={createGdacsIcon(ev.alertLevel)}
+            >
+              <Popup>
+                <div className="min-w-[200px] space-y-1 text-xs">
+                  <div className="font-semibold text-on-surface">
+                    [{ev.type}] {ev.name}
+                  </div>
+                  <div className="font-mono text-[11px] text-warning">
+                    Alert: {ev.alertLevel} | {ev.country}
+                  </div>
+                  {ev.date && (
+                    <div className="font-mono text-[10px] text-on-surface-muted">
+                      Date: {ev.date}
+                    </div>
+                  )}
+                  <a
+                    href={ev.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block font-mono text-[11px] text-primary hover:underline"
+                  >
+                    View GDACS report
+                  </a>
+                </div>
+              </Popup>
+            </Marker>
+          ))}
 
         {/* 6 Moving Trucks */}
         {trucks.map((truck) => (

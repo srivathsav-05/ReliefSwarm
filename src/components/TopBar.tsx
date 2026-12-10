@@ -5,6 +5,7 @@ import {
   Play,
   PlayCircle,
   Radio,
+  RefreshCw,
   RotateCcw,
   Waves,
   Wifi,
@@ -27,6 +28,9 @@ interface TopBarProps {
   benchmarkRunning: boolean;
   benchmarkProgress: { completed: number; total: number } | null;
   scenarioLabel?: string;
+  isLiveMode?: boolean;
+  liveRefreshing?: boolean;
+  onRefreshLive?: () => void;
   onOpenEventPicker?: () => void;
   onStartPause: () => void;
   onReset: () => void;
@@ -54,6 +58,9 @@ export function TopBar({
   benchmarkRunning,
   benchmarkProgress,
   scenarioLabel = 'Vijayawada (Simulated)',
+  isLiveMode = false,
+  liveRefreshing = false,
+  onRefreshLive,
   onOpenEventPicker,
   onStartPause,
   onReset,
@@ -66,11 +73,18 @@ export function TopBar({
 }: TopBarProps) {
   const isRunning = runState === 'running';
   const startDisabled = routesStatus !== 'ready';
-  const statusLabel = runState === 'idle' ? 'IDLE' : runState === 'running' ? 'RUNNING' : 'PAUSED';
+  const statusLabel =
+    runState === 'running'
+      ? 'RUNNING'
+      : runState === 'paused'
+        ? 'PAUSED'
+        : isLiveMode
+          ? 'LIVE'
+          : 'IDLE';
   const statusStyles =
     runState === 'running'
       ? 'bg-success-container text-on-success-container'
-      : runState === 'paused'
+      : runState === 'paused' || isLiveMode
         ? 'bg-warning-container text-on-warning-container'
         : 'bg-surface border border-outline text-on-surface-muted';
 
@@ -114,6 +128,18 @@ export function TopBar({
           >
             {statusLabel}
           </span>
+          {isLiveMode && onRefreshLive && (
+            <button
+              type="button"
+              disabled={liveRefreshing}
+              onClick={onRefreshLive}
+              aria-label="Refresh live hazards"
+              title="Refresh live hazards"
+              className="p-0.5 rounded-sm text-on-surface-muted hover:text-primary disabled:opacity-45"
+            >
+              <RefreshCw className={`w-3 h-3 ${liveRefreshing ? 'animate-spin' : ''}`} />
+            </button>
+          )}
         </div>
 
         <button

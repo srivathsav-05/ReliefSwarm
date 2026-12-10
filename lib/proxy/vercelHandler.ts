@@ -33,3 +33,31 @@ export function createPostHandler(
     res.status(result.status).json(result.body);
   };
 }
+
+export function createGetOrPostHandler(
+  run: (args: { ip: string; body: unknown }) => Promise<ProxyResponse>,
+  cacheControl = 'public, s-maxage=300, stale-while-revalidate=60'
+) {
+  return async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader?.('Allow', 'GET, POST');
+      res.setHeader?.('Cache-Control', 'no-store');
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    if (req.method === 'POST' && req.body !== undefined && req.body !== '') {
+      const contentType = String(req.headers['content-type'] ?? '');
+      if (!contentType.toLowerCase().includes('application/json')) {
+        res.setHeader?.('Cache-Control', 'no-store');
+        res.status(415).json({ error: 'Content-Type must be application/json' });
+        return;
+      }
+    }
+    const result = await run({
+      ip: extractClientIp(req.headers),
+      body: req.method === 'GET' ? {} : req.body,
+    });
+    res.setHeader?.('Cache-Control', result.status === 200 ? cacheControl : 'no-store');
+    res.status(result.status).json(result.body);
+  };
+}

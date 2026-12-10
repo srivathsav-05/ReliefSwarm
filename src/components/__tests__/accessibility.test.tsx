@@ -9,6 +9,7 @@ import type { RouteSnapshot, SimulationState } from '../../types/domain';
 import { CommanderDock } from '../CommanderDock';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { FooterBar } from '../FooterBar';
+import { LiveHazardsCard } from '../panel/LiveHazardsCard';
 import { RightPanel, nextTabForKey, type PanelTab } from '../RightPanel';
 import { TopBar } from '../TopBar';
 
@@ -221,5 +222,50 @@ describe('FooterBar and ErrorBoundary', () => {
     expect(screen.getByRole('alert').textContent).toContain('Map View encountered an error');
     expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy();
     spy.mockRestore();
+  });
+});
+
+describe('LiveHazardsCard accessibility', () => {
+  it('passes axe and displays unavailable with reason when a feed fails', async () => {
+    const { container } = render(
+      <LiveHazardsCard
+        feed={{
+          fetchedAt: '2026-12-10T10:15:00.000Z',
+          source: 'partial',
+          weatherReadings: [
+            {
+              pointId: 'wx_ggh',
+              pointName: 'GGH Central',
+              lat: 16.512,
+              lng: 80.633,
+              precipitationMm: 2.5,
+              risk: 0.25,
+            },
+          ],
+          riverDischargeM3s: null,
+          gdacsEvents: [
+            {
+              id: '101',
+              name: 'Bay Flood Watch',
+              type: 'FL',
+              alertLevel: 'Orange',
+              country: 'Indonesia',
+              lat: -6.2,
+              lng: 106.8,
+              date: '2026-12-10',
+              url: 'https://www.gdacs.org/report.aspx?eventtype=FL&eventid=101',
+            },
+          ],
+          errors: ['GloFAS discharge: HTTP 503'],
+          summaryText: 'Live: rain peak 2.5 mm/h, GloFAS unavailable, 1 GDACS alerts.',
+        }}
+        refreshing={false}
+        onRefresh={noop}
+      />
+    );
+    await expectNoAxeViolations(container);
+    expect(container.textContent).toContain('unavailable (GloFAS discharge: HTTP 503)');
+    expect(container.textContent).toContain('No active alerts in Andhra Pradesh');
+    expect(container.textContent).toContain('Bay Flood Watch');
   });
 });
