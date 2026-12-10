@@ -4,6 +4,7 @@ import type {
   ActiveFlood,
   RouteSnapshot,
   ScenarioPack,
+  ScenarioRequest,
   SimulationState,
   WeatherSnapshot,
 } from '../../types/domain';
@@ -17,6 +18,49 @@ import { runBaselineVariation } from './baselines';
 import { buildPolicySummary, computeRunMetrics } from './metrics';
 import type { BenchmarkReport, SingleRunResult } from './types';
 import { buildVariation, findIntersectingMovingTruck, type GeneratedVariation } from './variations';
+
+function injectDueVariationRequests(
+  state: SimulationState,
+  newlyDue: ScenarioRequest[],
+  t: number,
+  baseRequests: ScenarioRequest[]
+): SimulationState {
+  if (newlyDue.length === 0) return state;
+  const nextOrders = [...state.orders];
+  const nextSites = state.sites.map((s) => ({
+    ...s,
+    needs: { ...s.needs },
+    delivered: { ...s.delivered },
+  }));
+  for (const req of newlyDue) {
+    const site = nextSites.find((s) => s.id === req.siteId);
+    if (!site) continue;
+    site.needs[req.item] += req.quantity;
+    nextOrders.push({
+      id: `ord_${String(nextOrders.length + 1).padStart(2, '0')}`,
+      siteId: site.id,
+      siteName: site.name,
+      siteTier: site.tier,
+      item: req.item,
+      quantity: req.quantity,
+      reservedQuantity: 0,
+      fulfilledQuantity: 0,
+      status: 'created',
+      createdAtSimSec: t,
+      reservedAtSimSec: null,
+      pickedUpAtSimSec: null,
+      deliveredAtSimSec: null,
+      assignedTruckId: null,
+      assignedSupplierId: null,
+    });
+  }
+  return {
+    ...state,
+    sites: nextSites,
+    orders: nextOrders,
+    triggeredRequestIds: baseRequests.map((r) => r.id),
+  };
+}
 
 function runReliefSwarmVariation(
   variation: GeneratedVariation,
@@ -40,49 +84,10 @@ function runReliefSwarmVariation(
     const newlyDue = variation.requests.filter(
       (r) => r.triggerAtSimSec <= t && !triggered.has(r.id)
     );
-    if (newlyDue.length > 0) {
-      const nextOrders = [...state.orders];
-      const nextSites = state.sites.map((s) => ({
-        ...s,
-        needs: { ...s.needs },
-        delivered: { ...s.delivered },
-      }));
-      for (const req of newlyDue) {
-        triggered.add(req.id);
-        const site = nextSites.find((s) => s.id === req.siteId);
-        if (site) {
-          site.needs[req.item] += req.quantity;
-          nextOrders.push({
-            id: `ord_${String(nextOrders.length + 1).padStart(2, '0')}`,
-            siteId: site.id,
-            siteName: site.name,
-            siteTier: site.tier,
-            item: req.item,
-            quantity: req.quantity,
-            reservedQuantity: 0,
-            fulfilledQuantity: 0,
-            status: 'created',
-            createdAtSimSec: t,
-            reservedAtSimSec: null,
-            pickedUpAtSimSec: null,
-            deliveredAtSimSec: null,
-            assignedTruckId: null,
-            assignedSupplierId: null,
-          });
-        }
-      }
-      state = {
-        ...state,
-        sites: nextSites,
-        orders: nextOrders,
-        triggeredRequestIds: baseRequests.map((r) => r.id),
-      };
-    }
-
+    newlyDue.forEach((r) => triggered.add(r.id));
+    state = injectDueVariationRequests(state, newlyDue, t, baseRequests);
     state = stepSimulation(state, 10, snapshot, weather, null, null, baseRequests);
-    while (state.commanderQueue.length > 0) {
-      state = tickCommanderQueue(state, 20);
-    }
+    while (state.commanderQueue.length > 0) state = tickCommanderQueue(state, 20);
 
     if (!floodInjected && t >= variation.floodTimeSec && floodShapes.length > 0) {
       const candidateShape = floodShapes[shapeIdx % floodShapes.length];
@@ -97,9 +102,7 @@ function runReliefSwarmVariation(
           createdAtSimSec: t,
         };
         state = applyInjectedFlood(state, flood, snapshot);
-        while (state.commanderQueue.length > 0) {
-          state = tickCommanderQueue(state, 20);
-        }
+        while (state.commanderQueue.length > 0) state = tickCommanderQueue(state, 20);
       } else if (t - windowStartSec >= 600) {
         shapeIdx = (shapeIdx + 1) % floodShapes.length;
         windowStartSec = t;

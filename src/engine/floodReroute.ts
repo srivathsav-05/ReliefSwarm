@@ -53,6 +53,30 @@ export interface OfflineRerouteOutcome {
   backtrackPenaltySec: number;
 }
 
+function findSafeRerouteCandidate(
+  leg: TruckLeg,
+  activeFloods: ActiveFlood[],
+  snapshot: RouteSnapshot
+): { option: RouteOption; variantIndex: number } | null {
+  const candidatePool: Array<{ option: RouteOption; variantIndex: number }> = [];
+  for (const flood of activeFloods) {
+    if (flood.source === 'saved' && flood.shapeId) {
+      const variant = snapshot.floodVariants?.[flood.shapeId]?.[leg.routeKey];
+      if (variant && variant !== 'blocked')
+        candidatePool.push({ option: variant, variantIndex: 99 });
+    }
+  }
+  (snapshot.pairs[leg.routeKey] ?? []).forEach((opt, idx) => {
+    if (idx !== leg.variantIndex) candidatePool.push({ option: opt, variantIndex: idx });
+  });
+  for (const cand of candidatePool) {
+    if (!evaluateRouteHazards(cand.option.geometry, activeFloods, []).intersectsFlood) {
+      return cand;
+    }
+  }
+  return null;
+}
+
 /** Resolves an offline flood detour from cached floodVariants or alternative routes. */
 export function resolveOfflineFloodReroute(params: {
   truck: Truck;
@@ -61,36 +85,7 @@ export function resolveOfflineFloodReroute(params: {
   snapshot: RouteSnapshot;
 }): OfflineRerouteOutcome {
   const { truck, leg, activeFloods, snapshot } = params;
-  const candidatePool: Array<{ option: RouteOption; variantIndex: number }> = [];
-
-  // 1. Check stored floodVariants first for any active saved flood shapes
-  for (const flood of activeFloods) {
-    if (flood.source === 'saved' && flood.shapeId) {
-      const variant = snapshot.floodVariants?.[flood.shapeId]?.[leg.routeKey];
-      if (variant && variant !== 'blocked') {
-        candidatePool.push({ option: variant, variantIndex: 99 });
-      }
-    }
-  }
-
-  // 2. Also inspect all cached alternative routes for this pair
-  const cachedOpts = snapshot.pairs[leg.routeKey] ?? [];
-  cachedOpts.forEach((opt, idx) => {
-    if (idx !== leg.variantIndex) {
-      candidatePool.push({ option: opt, variantIndex: idx });
-    }
-  });
-
-  // Pick first candidate avoiding ALL active floods
-  let safePick: { option: RouteOption; variantIndex: number } | null = null;
-  for (const cand of candidatePool) {
-    const assessment = evaluateRouteHazards(cand.option.geometry, activeFloods, []);
-    if (!assessment.intersectsFlood) {
-      safePick = cand;
-      break;
-    }
-  }
-
+  const safePick = findSafeRerouteCandidate(leg, activeFloods, snapshot);
   if (!safePick) {
     return {
       status: 'blocked',
@@ -105,10 +100,10 @@ export function resolveOfflineFloodReroute(params: {
 
   const newGeom = safePick.option.geometry;
   const truckPt = turf.point([truck.lng, truck.lat]);
-  const newLine = turf.lineString(newGeom);
-  const distToNewRouteKm = turf.pointToLineDistance(truckPt, newLine, { units: 'kilometers' });
+  const distToNewRouteKm = turf.pointToLineDistance(truckPt, turf.lineString(newGeom), {
+    units: 'kilometers',
+  });
 
-  // If truck is already near start or shares the road (within 250 m), splice cleanly from current pos
   if (leg.elapsedSec <= 25 || distToNewRouteKm <= 0.25) {
     let closestIdx = 0;
     let minD = Infinity;
@@ -121,27 +116,23 @@ export function resolveOfflineFloodReroute(params: {
     }
     const remainingGeom: LngLat[] = [[truck.lng, truck.lat], ...newGeom.slice(closestIdx)];
     const ratio = Math.max(0.15, (newGeom.length - closestIdx) / Math.max(1, newGeom.length));
-    const remainingDuration = Math.max(30, Math.round(safePick.option.durationSec * ratio));
     return {
       status: 'rerouted',
       option: safePick.option,
       variantIndex: safePick.variantIndex,
       geometry: remainingGeom.length >= 2 ? remainingGeom : newGeom,
-      totalDurationSec: remainingDuration,
+      totalDurationSec: Math.max(30, Math.round(safePick.option.durationSec * ratio)),
       sharesCurrentRoad: true,
       backtrackPenaltySec: 0,
     };
   }
 
-  // Otherwise send truck back to start of its current leg with a time penalty, then follow safe route
-  const startCoord = leg.geometry[0];
   const returnPenaltySec = Math.max(45, Math.round(leg.elapsedSec * 0.55));
-  const combinedGeom: LngLat[] = [[truck.lng, truck.lat], startCoord, ...newGeom];
   return {
     status: 'rerouted',
     option: safePick.option,
     variantIndex: safePick.variantIndex,
-    geometry: combinedGeom,
+    geometry: [[truck.lng, truck.lat], leg.geometry[0], ...newGeom],
     totalDurationSec: safePick.option.durationSec + returnPenaltySec,
     sharesCurrentRoad: false,
     backtrackPenaltySec: returnPenaltySec,

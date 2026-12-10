@@ -25,6 +25,22 @@ export function summarize(values: number[]): MetricStats {
   };
 }
 
+function updateHospitalWindow(
+  o: ReliefOrder,
+  win: { firstOrderAt: number | null; firstDeliveryAt: number | null }
+): void {
+  if (o.siteTier !== 'Hospital') return;
+  if (win.firstOrderAt === null || o.createdAtSimSec < win.firstOrderAt) {
+    win.firstOrderAt = o.createdAtSimSec;
+  }
+  if (
+    o.deliveredAtSimSec !== null &&
+    (win.firstDeliveryAt === null || o.deliveredAtSimSec < win.firstDeliveryAt)
+  ) {
+    win.firstDeliveryAt = o.deliveredAtSimSec;
+  }
+}
+
 /** Computes all single-run benchmark metrics from final orders and dispatch counters. */
 export function computeRunMetrics(
   orders: ReliefOrder[],
@@ -38,8 +54,10 @@ export function computeRunMetrics(
   let weightedDelivered = 0;
   let weightedTotal = 0;
   let fulfilledCount = 0;
-  let firstHospitalOrderAt: number | null = null;
-  let firstHospitalDeliveryAt: number | null = null;
+  const hospitalWindow = {
+    firstOrderAt: null as number | null,
+    firstDeliveryAt: null as number | null,
+  };
   const deliveryDurationsMin: number[] = [];
 
   for (const o of orders) {
@@ -47,17 +65,7 @@ export function computeRunMetrics(
     weightedDelivered += Math.min(o.fulfilledQuantity, o.quantity) * w;
     weightedTotal += o.quantity * w;
     if (o.status === 'delivered') fulfilledCount += 1;
-    if (o.siteTier === 'Hospital') {
-      if (firstHospitalOrderAt === null || o.createdAtSimSec < firstHospitalOrderAt) {
-        firstHospitalOrderAt = o.createdAtSimSec;
-      }
-      if (
-        o.deliveredAtSimSec !== null &&
-        (firstHospitalDeliveryAt === null || o.deliveredAtSimSec < firstHospitalDeliveryAt)
-      ) {
-        firstHospitalDeliveryAt = o.deliveredAtSimSec;
-      }
-    }
+    updateHospitalWindow(o, hospitalWindow);
     if (o.deliveredAtSimSec !== null) {
       deliveryDurationsMin.push((o.deliveredAtSimSec - o.createdAtSimSec) / 60);
     }
@@ -69,8 +77,8 @@ export function computeRunMetrics(
     requestsFulfilledPct:
       orders.length > 0 ? Number(((fulfilledCount / orders.length) * 100).toFixed(1)) : 0,
     hospitalTimeToFirstAidMin:
-      firstHospitalOrderAt !== null && firstHospitalDeliveryAt !== null
-        ? Number(((firstHospitalDeliveryAt - firstHospitalOrderAt) / 60).toFixed(1))
+      hospitalWindow.firstOrderAt !== null && hospitalWindow.firstDeliveryAt !== null
+        ? Number(((hospitalWindow.firstDeliveryAt - hospitalWindow.firstOrderAt) / 60).toFixed(1))
         : 90.0,
     avgDeliveryTimeMin:
       deliveryDurationsMin.length > 0

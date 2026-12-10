@@ -7,6 +7,64 @@ interface DataTabProps {
   dischargeTimeline?: DischargePoint[];
 }
 
+function buildDefaultSources(weatherSourceLabel: string): ScenarioDataSource[] {
+  return [
+    {
+      dataset: 'Vijayawada Sites, Fleet & Regional Suppliers',
+      source: 'ReliefSwarm Scripted Scenario',
+      year: '2026',
+      tag: 'Simulated',
+      detail: '12 relief sites, 6 trucks, 3 Regional Suppliers',
+    },
+    {
+      dataset: 'Historical Rainfall Replay',
+      source: 'Open-Meteo Historical Weather Archive',
+      year: '2024',
+      tag: 'real',
+      detail: weatherSourceLabel,
+    },
+    {
+      dataset: 'Unit Demand Constants',
+      source: 'Planning Assumptions (src/config/demand.ts)',
+      year: '2026',
+      tag: 'estimate',
+      detail: 'Water 0.15 can, Food 0.2 kit, Medkits 0.05, Blankets 0.5 per person/day',
+    },
+  ];
+}
+
+function SiteExposureList({ sites }: { sites: ReliefSite[] }) {
+  return (
+    <div className="space-y-1">
+      {sites.map((site) => (
+        <div
+          key={site.id}
+          className="rounded bg-surface border border-outline px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+        >
+          <div className="min-w-0">
+            <div className="text-on-surface font-medium truncate">{site.name}</div>
+            <div className="text-on-surface-muted font-mono">
+              Pop {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
+            </div>
+          </div>
+          <div className="text-right font-mono shrink-0">
+            {site.exposedPopulation !== undefined ? (
+              <>
+                <div className="text-primary">
+                  ~{site.exposedPopulation.toLocaleString()} (estimate)
+                </div>
+                <div className="text-on-surface-muted">sev {site.severity ?? 1}</div>
+              </>
+            ) : (
+              <span className="text-on-surface-muted">{site.tier}</span>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function DataTab({
   sites,
   weatherSourceLabel,
@@ -14,31 +72,7 @@ export function DataTab({
   dischargeTimeline,
 }: DataTabProps) {
   const sources =
-    dataSources && dataSources.length > 0
-      ? dataSources
-      : [
-          {
-            dataset: 'Vijayawada Sites, Fleet & Regional Suppliers',
-            source: 'ReliefSwarm Scripted Scenario',
-            year: '2026',
-            tag: 'Simulated' as const,
-            detail: '12 relief sites, 6 trucks, 3 Regional Suppliers',
-          },
-          {
-            dataset: 'Historical Rainfall Replay',
-            source: 'Open-Meteo Historical Weather Archive',
-            year: '2024',
-            tag: 'real' as const,
-            detail: weatherSourceLabel,
-          },
-          {
-            dataset: 'Unit Demand Constants',
-            source: 'Planning Assumptions (src/config/demand.ts)',
-            year: '2026',
-            tag: 'estimate' as const,
-            detail: 'Water 0.15 can, Food 0.2 kit, Medkits 0.05, Blankets 0.5 per person/day',
-          },
-        ];
+    dataSources && dataSources.length > 0 ? dataSources : buildDefaultSources(weatherSourceLabel);
 
   return (
     <section className="space-y-grid-2">
@@ -74,33 +108,7 @@ export function DataTab({
       <div className="font-label text-section-label uppercase text-on-surface-muted pt-1">
         Site Populations & Exposure
       </div>
-      <div className="space-y-1">
-        {sites.map((site) => (
-          <div
-            key={site.id}
-            className="rounded bg-surface border border-outline px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]"
-          >
-            <div className="min-w-0">
-              <div className="text-on-surface font-medium truncate">{site.name}</div>
-              <div className="text-on-surface-muted font-mono">
-                Pop {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
-              </div>
-            </div>
-            <div className="text-right font-mono shrink-0">
-              {site.exposedPopulation !== undefined ? (
-                <>
-                  <div className="text-primary">
-                    ~{site.exposedPopulation.toLocaleString()} (estimate)
-                  </div>
-                  <div className="text-on-surface-muted">sev {site.severity ?? 1}</div>
-                </>
-              ) : (
-                <span className="text-on-surface-muted">{site.tier}</span>
-              )}
-            </div>
-          </div>
-        ))}
-      </div>
+      <SiteExposureList sites={sites} />
 
       {dischargeTimeline && dischargeTimeline.length > 0 && (
         <div className="rounded bg-surface border border-outline p-grid-1 space-y-1">

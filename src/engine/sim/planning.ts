@@ -1,4 +1,3 @@
-import { MAX_MULTI_STOP_EXTRA, MULTI_STOP_MIN_UNITS } from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -12,16 +11,16 @@ import type {
   Truck,
   WeatherHazardReading,
 } from '../../types/domain';
-import { computeSiteValue, computeTripCost } from '../cost';
 import { solveHungarian } from '../hungarian';
-import { hasCachedRoute, makePairKey } from '../routeLookup';
+import { makePairKey } from '../routeLookup';
 import {
   evaluateTruckOrderOption,
   finalizeTruckDispatch,
   type AssignedTruckPlan,
   type CandidateTrip,
 } from './dispatchGate';
-import { findBlockingFloodNameForSite, selectSafeRouteOption } from './routing';
+import { appendMultiStopExtras } from './multiStop';
+import { findBlockingFloodNameForSite } from './routing';
 import { computeScarcityOrderCaps } from './scarcity';
 import { totalCargo } from './state';
 
@@ -62,88 +61,60 @@ export function markBlockedOrders(params: {
   }
 }
 
-/** Builds Hungarian Round 1 + multi-stop Round 2+ truck assignment plans without dispatching yet. */
-export function buildAssignedTruckPlans(params: {
+function buildHungarianInputs(params: {
+  idleTruckIndices: number[];
+  openOrderIndices: number[];
   trucks: Truck[];
-  suppliers: RegionalSupplier[];
-  sites: ReliefSite[];
   orders: ReliefOrder[];
+  sites: ReliefSite[];
+  suppliers: RegionalSupplier[];
+  scarcityCaps: Map<number, number>;
   nextSimTime: number;
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
   rejectedCooldowns: string[];
-}): { assignedPlans: AssignedTruckPlan[]; claimedOrderIndices: Set<number> } {
+}) {
   const {
+    idleTruckIndices,
+    openOrderIndices,
     trucks,
-    suppliers,
-    sites,
     orders,
+    sites,
+    suppliers,
+    scarcityCaps,
     nextSimTime,
     snapshot,
     activeFloods,
     weatherReadings,
     rejectedCooldowns,
   } = params;
-
-  const idleTruckIndices: number[] = [];
-  trucks.forEach((t, idx) => {
-    if (t.status === 'idle' && totalCargo(t.cargo) === 0) idleTruckIndices.push(idx);
-  });
-  const openOrderIndices: number[] = [];
-  orders.forEach((o, idx) => {
-    const unreserved = o.quantity - o.fulfilledQuantity - o.reservedQuantity;
-    if (
-      (o.status === 'created' ||
-        o.status === 'partially_delivered' ||
-        o.status === 'reserved' ||
-        o.status === 'picked_up') &&
-      unreserved > 0
-    ) {
-      openOrderIndices.push(idx);
-    }
-  });
-  if (idleTruckIndices.length === 0 || openOrderIndices.length === 0) {
-    return { assignedPlans: [], claimedOrderIndices: new Set<number>() };
-  }
-
-  const scarcityCaps = computeScarcityOrderCaps(
-    orders,
-    openOrderIndices,
-    sites,
-    suppliers,
-    nextSimTime
-  );
   const candidateLookup = new Map<string, CandidateTrip>();
   const costMatrix: number[][] = [];
   const truckAllOptions = new Map<number, CandidateTrip[]>();
 
   for (let r = 0; r < idleTruckIndices.length; r += 1) {
     const truckIdx = idleTruckIndices[r];
-    const truck = trucks[truckIdx];
     const rowCosts: number[] = [];
     const rowOptions: CandidateTrip[] = [];
     for (let c = 0; c < openOrderIndices.length; c += 1) {
       const orderIdx = openOrderIndices[c];
       const order = orders[orderIdx];
       const site = sites.find((s) => s.id === order.siteId);
-      if (!site) {
-        rowCosts.push(Infinity);
-        continue;
-      }
-      const cap = scarcityCaps.get(orderIdx) ?? 0;
-      const evalResult = evaluateTruckOrderOption(
-        truck,
-        order,
-        site,
-        suppliers,
-        nextSimTime,
-        snapshot,
-        activeFloods,
-        weatherReadings,
-        cap,
-        rejectedCooldowns
-      );
+      const evalResult = site
+        ? evaluateTruckOrderOption(
+            trucks[truckIdx],
+            order,
+            site,
+            suppliers,
+            nextSimTime,
+            snapshot,
+            activeFloods,
+            weatherReadings,
+            scarcityCaps.get(orderIdx) ?? 0,
+            rejectedCooldowns
+          )
+        : null;
       if (!evalResult) {
         rowCosts.push(Infinity);
         continue;
@@ -161,24 +132,43 @@ export function buildAssignedTruckPlans(params: {
     truckAllOptions.set(r, rowOptions);
     costMatrix.push(rowCosts);
   }
+  return { candidateLookup, costMatrix, truckAllOptions };
+}
 
-  const matched = solveHungarian(costMatrix);
+function reserveMatchedRound1Plans(params: {
+  matched: Array<{ row: number; col: number }>;
+  candidateLookup: Map<string, CandidateTrip>;
+  truckAllOptions: Map<number, CandidateTrip[]>;
+  trucks: Truck[];
+  orders: ReliefOrder[];
+  sites: ReliefSite[];
+  scarcityCaps: Map<number, number>;
+  nextSimTime: number;
+}) {
+  const {
+    matched,
+    candidateLookup,
+    truckAllOptions,
+    trucks,
+    orders,
+    sites,
+    scarcityCaps,
+    nextSimTime,
+  } = params;
   const claimedOrderIndices = new Set<number>();
   const assignedTrucks: AssignedTruckPlan[] = [];
-
   for (const m of matched) {
     const candidate = candidateLookup.get(`${m.row}:${m.col}`);
     if (!candidate) continue;
     const truck = trucks[candidate.truckIndex];
     const order = orders[candidate.orderIndex];
     const sup = candidate.supplier;
-    const avail = sup.stock[order.item];
     const cap = scarcityCaps.get(candidate.orderIndex) ?? order.quantity;
     const reserveQty = Math.min(
       order.quantity - order.fulfilledQuantity - order.reservedQuantity,
       cap,
       truck.capacity,
-      avail
+      sup.stock[order.item]
     );
     if (reserveQty <= 0) continue;
 
@@ -213,100 +203,102 @@ export function buildAssignedTruckPlans(params: {
       additionalStops: [],
     });
   }
+  return { assignedTrucks, claimedOrderIndices };
+}
 
-  for (const item of assignedTrucks) {
-    let guard = 0;
-    while (item.remainingCap >= MULTI_STOP_MIN_UNITS && guard < MAX_MULTI_STOP_EXTRA) {
-      guard += 1;
-      let bestExtra: {
-        orderIdx: number;
-        order: ReliefOrder;
-        site: ReliefSite;
-        qty: number;
-        etaMin: number;
-        cost: number;
-      } | null = null;
-      for (const orderIdx of openOrderIndices) {
-        if (claimedOrderIndices.has(orderIdx)) continue;
-        const ord = orders[orderIdx];
-        if (rejectedCooldowns.includes(`${item.truck.id}:${ord.id}`)) continue;
-        const cap = scarcityCaps.get(orderIdx) ?? 0;
-        const unreserved = Math.min(
-          cap,
-          ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity
-        );
-        const avail = item.supplier.stock[ord.item];
-        if (
-          unreserved < MULTI_STOP_MIN_UNITS ||
-          avail < MULTI_STOP_MIN_UNITS ||
-          !hasCachedRoute(snapshot, item.lastSiteId, ord.siteId)
-        ) {
-          continue;
-        }
-        const lastSite = sites.find((s) => s.id === item.lastSiteId);
-        const nextSite = sites.find((s) => s.id === ord.siteId);
-        if (!lastSite || !nextSite) continue;
-        const leg = selectSafeRouteOption(
-          snapshot,
-          lastSite.id,
-          nextSite.id,
-          { lat: lastSite.lat, lng: lastSite.lng },
-          { lat: nextSite.lat, lng: nextSite.lng },
-          activeFloods,
-          weatherReadings
-        );
-        if (!leg) continue;
-        const etaMin = leg.option.durationSec / 60;
-        const waitMin = Math.max(0, (nextSimTime - ord.createdAtSimSec) / 60);
-        const sv = computeSiteValue(nextSite.tier, nextSite.vulnerable, ord.item, waitMin);
-        const incrementalCost = computeTripCost(etaMin, leg.hazard.riskPenaltyMinutes, sv);
-        if (incrementalCost < 0 && (!bestExtra || incrementalCost < bestExtra.cost)) {
-          const qty = Math.min(unreserved, item.remainingCap, avail);
-          if (qty >= MULTI_STOP_MIN_UNITS) {
-            bestExtra = {
-              orderIdx,
-              order: ord,
-              site: nextSite,
-              qty,
-              etaMin: Number(etaMin.toFixed(1)),
-              cost: incrementalCost,
-            };
-          }
-        }
-      }
-      if (!bestExtra) break;
+function collectIdleTruckAndOpenOrderIndices(trucks: Truck[], orders: ReliefOrder[]) {
+  const idleTruckIndices: number[] = [];
+  trucks.forEach((t, idx) => {
+    if (t.status === 'idle' && totalCargo(t.cargo) === 0) idleTruckIndices.push(idx);
+  });
+  const openOrderIndices: number[] = [];
+  orders.forEach((o, idx) => {
+    const unreserved = o.quantity - o.fulfilledQuantity - o.reservedQuantity;
+    const isOpen =
+      o.status === 'created' ||
+      o.status === 'partially_delivered' ||
+      o.status === 'reserved' ||
+      o.status === 'picked_up';
+    if (isOpen && unreserved > 0) openOrderIndices.push(idx);
+  });
+  return { idleTruckIndices, openOrderIndices };
+}
 
-      item.supplier.stock[bestExtra.order.item] -= bestExtra.qty;
-      item.supplier.reserved[bestExtra.order.item] += bestExtra.qty;
-      bestExtra.order.reservedQuantity += bestExtra.qty;
-      bestExtra.order.status =
-        bestExtra.order.fulfilledQuantity > 0 ? 'partially_delivered' : 'reserved';
-      bestExtra.order.assignedTruckId = item.truck.id;
-      bestExtra.order.assignedSupplierId = item.supplier.id;
-      if (bestExtra.order.reservedAtSimSec === null) bestExtra.order.reservedAtSimSec = nextSimTime;
-      claimedOrderIndices.add(bestExtra.orderIdx);
-
-      item.truck.stops.push({
-        orderId: bestExtra.order.id,
-        siteId: bestExtra.site.id,
-        item: bestExtra.order.item,
-        quantity: bestExtra.qty,
-        routeKey: makePairKey(item.lastSiteId, bestExtra.site.id),
-        etaMinutes: bestExtra.etaMin,
-      });
-      item.additionalStops.push({
-        orderId: bestExtra.order.id,
-        siteId: bestExtra.site.id,
-        siteName: bestExtra.site.name,
-        item: bestExtra.order.item,
-        quantity: bestExtra.qty,
-        etaMinutes: bestExtra.etaMin,
-      });
-      item.remainingCap -= bestExtra.qty;
-      item.lastSiteId = bestExtra.site.id;
-    }
+/** Builds Hungarian Round 1 + multi-stop Round 2+ truck assignment plans without dispatching yet. */
+export function buildAssignedTruckPlans(params: {
+  trucks: Truck[];
+  suppliers: RegionalSupplier[];
+  sites: ReliefSite[];
+  orders: ReliefOrder[];
+  nextSimTime: number;
+  snapshot: RouteSnapshot | null;
+  activeFloods: ActiveFlood[];
+  weatherReadings: WeatherHazardReading[];
+  rejectedCooldowns: string[];
+}): { assignedPlans: AssignedTruckPlan[]; claimedOrderIndices: Set<number> } {
+  const {
+    trucks,
+    suppliers,
+    sites,
+    orders,
+    nextSimTime,
+    snapshot,
+    activeFloods,
+    weatherReadings,
+    rejectedCooldowns,
+  } = params;
+  const { idleTruckIndices, openOrderIndices } = collectIdleTruckAndOpenOrderIndices(
+    trucks,
+    orders
+  );
+  if (idleTruckIndices.length === 0 || openOrderIndices.length === 0) {
+    return { assignedPlans: [], claimedOrderIndices: new Set<number>() };
   }
 
+  const scarcityCaps = computeScarcityOrderCaps(
+    orders,
+    openOrderIndices,
+    sites,
+    suppliers,
+    nextSimTime
+  );
+  const { candidateLookup, costMatrix, truckAllOptions } = buildHungarianInputs({
+    idleTruckIndices,
+    openOrderIndices,
+    trucks,
+    orders,
+    sites,
+    suppliers,
+    scarcityCaps,
+    nextSimTime,
+    snapshot,
+    activeFloods,
+    weatherReadings,
+    rejectedCooldowns,
+  });
+  const { assignedTrucks, claimedOrderIndices } = reserveMatchedRound1Plans({
+    matched: solveHungarian(costMatrix),
+    candidateLookup,
+    truckAllOptions,
+    trucks,
+    orders,
+    sites,
+    scarcityCaps,
+    nextSimTime,
+  });
+  appendMultiStopExtras({
+    assignedTrucks,
+    openOrderIndices,
+    claimedOrderIndices,
+    orders,
+    sites,
+    scarcityCaps,
+    rejectedCooldowns,
+    snapshot,
+    activeFloods,
+    weatherReadings,
+    nextSimTime,
+  });
   return { assignedPlans: assignedTrucks, claimedOrderIndices };
 }
 
@@ -351,6 +343,5 @@ export function planIdleTruckDispatches(params: {
     dispatchesDelta += res.dispatchesDelta;
     decisionCounter = res.decisionCounter;
   }
-
   return { newDecisions, autonomousDelta, dispatchesDelta };
 }

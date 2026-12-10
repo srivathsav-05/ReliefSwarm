@@ -122,6 +122,43 @@ function advanceLoadingTruck(state: BaselineMutableState, truck: BaselineTruck):
   };
 }
 
+function handleEnRouteSiteHazard(state: BaselineMutableState, truck: BaselineTruck): boolean {
+  if (!truck.activeLeg || state.activeFloods.length === 0 || truck.legPenaltyApplied) return false;
+  if (truck.activeLeg.elapsedSec < truck.activeLeg.totalDurationSec * 0.55) return false;
+
+  const site = state.sites.find((s) => s.id === truck.activeLeg!.targetId);
+  const siteInside =
+    site &&
+    state.activeFloods.some((fl) =>
+      turf.booleanPointInPolygon(turf.point([site.lng, site.lat]), turf.polygon([fl.polygon]))
+    );
+  if (siteInside) {
+    const stop = truck.stops.shift();
+    if (stop) {
+      truck.cargo[stop.item] = 0;
+      const ord = state.orders.find((o) => o.id === stop.orderId);
+      if (ord) {
+        ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
+        ord.status = 'blocked';
+      }
+    }
+    truck.status = 'idle';
+    truck.activeLeg = null;
+    state.trucksCaughtInFlood += 1;
+    state.floodDelayMinutes += 18;
+    state.wastedTrips += 1;
+    return true;
+  }
+  if (evaluateRouteHazards(truck.activeLeg.geometry, state.activeFloods, []).intersectsFlood) {
+    truck.legPenaltyApplied = true;
+    truck.activeLeg.totalDurationSec += 18 * 60;
+    state.floodDelayMinutes += 18;
+    state.trucksCaughtInFlood += 1;
+    state.wastedTrips += 1;
+  }
+  return false;
+}
+
 function advanceEnRouteSiteTruck(
   state: BaselineMutableState,
   truck: BaselineTruck,
@@ -129,71 +166,30 @@ function advanceEnRouteSiteTruck(
   dt: number
 ): void {
   if (!truck.activeLeg) return;
-  const { sites, orders, activeFloods } = state;
   truck.activeLeg.elapsedSec += dt;
-  if (
-    activeFloods.length > 0 &&
-    !truck.legPenaltyApplied &&
-    truck.activeLeg.elapsedSec >= truck.activeLeg.totalDurationSec * 0.55
-  ) {
-    const site = sites.find((s) => s.id === truck.activeLeg!.targetId);
-    const siteInside =
-      site &&
-      activeFloods.some((fl) =>
-        turf.booleanPointInPolygon(turf.point([site.lng, site.lat]), turf.polygon([fl.polygon]))
-      );
-    const hits = evaluateRouteHazards(truck.activeLeg.geometry, activeFloods, []).intersectsFlood;
-    if (siteInside) {
-      const stop = truck.stops.shift();
-      if (stop) {
-        truck.cargo[stop.item] = 0;
-        const ord = orders.find((o) => o.id === stop.orderId);
-        if (ord) {
-          ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
-          ord.status = 'blocked';
-        }
-      }
-      truck.status = 'idle';
-      truck.activeLeg = null;
-      state.trucksCaughtInFlood += 1;
-      state.floodDelayMinutes += 18;
-      state.wastedTrips += 1;
-      return;
-    }
-    if (hits) {
-      truck.legPenaltyApplied = true;
-      truck.activeLeg.totalDurationSec += 18 * 60;
-      state.floodDelayMinutes += 18;
-      state.trucksCaughtInFlood += 1;
-      state.wastedTrips += 1;
+  if (handleEnRouteSiteHazard(state, truck)) return;
+  if (truck.activeLeg.elapsedSec < truck.activeLeg.totalDurationSec) return;
+
+  const stop = truck.stops.shift();
+  const site = stop ? state.sites.find((s) => s.id === stop.siteId) : undefined;
+  if (stop && site) {
+    truck.lat = site.lat;
+    truck.lng = site.lng;
+    truck.currentLocationId = site.id;
+    const qty = Math.min(stop.quantity, truck.cargo[stop.item]);
+    truck.cargo[stop.item] = 0;
+    site.delivered[stop.item] += qty;
+    const ord = state.orders.find((o) => o.id === stop.orderId);
+    if (ord) {
+      ord.fulfilledQuantity += qty;
+      ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
+      ord.status = ord.fulfilledQuantity >= ord.quantity ? 'delivered' : 'partially_delivered';
+      if (ord.status === 'delivered') ord.deliveredAtSimSec = t;
     }
   }
-  if (truck.activeLeg.elapsedSec >= truck.activeLeg.totalDurationSec) {
-    const stop = truck.stops.shift();
-    const site = stop ? sites.find((s) => s.id === stop.siteId) : undefined;
-    if (stop && site) {
-      truck.lat = site.lat;
-      truck.lng = site.lng;
-      truck.currentLocationId = site.id;
-      const qty = Math.min(stop.quantity, truck.cargo[stop.item]);
-      truck.cargo[stop.item] = 0;
-      site.delivered[stop.item] += qty;
-      const ord = orders.find((o) => o.id === stop.orderId);
-      if (ord) {
-        ord.fulfilledQuantity += qty;
-        ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
-        if (ord.fulfilledQuantity >= ord.quantity) {
-          ord.status = 'delivered';
-          ord.deliveredAtSimSec = t;
-        } else {
-          ord.status = 'partially_delivered';
-        }
-      }
-    }
-    truck.status = 'idle';
-    truck.activeLeg = null;
-    truck.legPenaltyApplied = false;
-  }
+  truck.status = 'idle';
+  truck.activeLeg = null;
+  truck.legPenaltyApplied = false;
 }
 
 /** Advances all trucks in a Baseline A/B benchmark run by dt simulation seconds. */

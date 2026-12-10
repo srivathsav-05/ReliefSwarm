@@ -1,9 +1,4 @@
-import * as turf from '@turf/turf';
-import {
-  AUTONOMY_CONFIDENCE_THRESHOLD,
-  COMMANDER_TIMEOUT_WALL_SEC,
-  LOADING_DURATION_SIM_SEC,
-} from '../../config/weights';
+import { AUTONOMY_CONFIDENCE_THRESHOLD, COMMANDER_TIMEOUT_WALL_SEC } from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -11,168 +6,209 @@ import type {
   DecisionAlternative,
   DecisionCard,
   GeminiCacheSnapshot,
-  RegionalSupplier,
-  ReliefOrder,
-  ReliefSite,
-  RouteOption,
-  RouteSnapshot,
-  Truck,
   WeatherHazardReading,
 } from '../../types/domain';
-import {
-  computeConfidence,
-  computeDataFreshness,
-  computeSiteValue,
-  computeTripCost,
-} from '../cost';
+import { computeConfidence, computeDataFreshness } from '../cost';
 import { getCachedOrTemplateWhy } from '../geminiClient';
 import { makePairKey } from '../routeLookup';
-import { selectSafeRouteOption } from './routing';
-import { findNodeCoords } from './state';
+import {
+  evaluateTruckOrderOption,
+  type AssignedTruckPlan,
+  type CandidateTrip,
+} from './candidateEval';
 
-export interface CandidateTrip {
-  truckIndex: number;
-  orderIndex: number;
-  supplier: RegionalSupplier;
-  alt: DecisionAlternative;
-  deliverableQty: number;
-  plannedQty: number;
-  toSupplierRoute: { option: RouteOption; variantIndex: number };
-  toSiteRoute: { option: RouteOption; variantIndex: number };
-  hazardClearance: number;
-  crossesHighRiskZone: boolean;
+export { evaluateTruckOrderOption, type AssignedTruckPlan, type CandidateTrip };
+
+function enqueueCommanderDispatch(params: {
+  item: AssignedTruckPlan;
+  chosenAlt: DecisionAlternative;
+  unclaimedAlternatives: DecisionAlternative[];
+  confidence: ReturnType<typeof computeConfidence>;
+  dataFreshness: number;
+  gpsDropoutActive: boolean;
+  nextSimTime: number;
+  commanderQueue: CommanderRequest[];
+  geminiCache: GeminiCacheSnapshot | null;
+  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+}): void {
+  const {
+    item,
+    chosenAlt,
+    unclaimedAlternatives,
+    confidence,
+    dataFreshness,
+    gpsDropoutActive,
+    nextSimTime,
+    commanderQueue,
+    geminiCache,
+    pushFeed,
+  } = params;
+  item.truck.status = 'holding';
+  item.truck.resumeStatus = 'en_route_supplier';
+
+  const rerouteAlt =
+    unclaimedAlternatives.find((a) => a.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes) ?? null;
+  const gpsAgeMin = Math.max(0, (nextSimTime - item.truck.lastGpsReportSimSec) / 60);
+  const reason = gpsDropoutActive
+    ? `GPS dropout on ${item.truck.name} (stale ${gpsAgeMin.toFixed(1)}m)`
+    : item.primaryCandidate.crossesHighRiskZone
+      ? 'Route crosses high-risk rainfall zone'
+      : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
+  const advisoryText = gpsDropoutActive
+    ? `${item.truck.name} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`
+    : item.primaryCandidate.crossesHighRiskZone
+      ? (geminiCache?.advisories.high_risk ??
+        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.')
+      : (geminiCache?.advisories.low_confidence ??
+        `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`);
+  const toSupRoute = item.primaryCandidate.toSupplierRoute;
+
+  commanderQueue.push({
+    id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,
+    createdAtSimSec: nextSimTime,
+    remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
+    truckId: item.truck.id,
+    truckName: item.truck.name,
+    reason,
+    mode: 'dispatch',
+    confidence,
+    primaryOption: chosenAlt,
+    rerouteOption: rerouteAlt,
+    primaryGeometry: item.primaryCandidate.toSiteRoute.option.geometry,
+    primaryDurationSec: item.primaryCandidate.toSiteRoute.option.durationSec,
+    primaryVariantIndex: item.primaryCandidate.toSiteRoute.variantIndex,
+    toSupplierGeometry: toSupRoute.option.geometry,
+    toSupplierDurationSec: toSupRoute.option.durationSec,
+    toSupplierVariantIndex: toSupRoute.variantIndex,
+    additionalStops: item.additionalStops,
+    safestAction: item.primaryCandidate.crossesHighRiskZone
+      ? rerouteAlt
+        ? 'reroute'
+        : 'reject'
+      : 'approve',
+    advisoryText,
+  });
+  pushFeed(
+    'dispatcher',
+    'Dispatcher',
+    `Held ${item.truck.name} for Human Commander (${reason}, 20 s timer).`
+  );
 }
 
-/** Evaluates the lowest-cost safe (truck, supplier, order) trip option. */
-export function evaluateTruckOrderOption(
-  truck: Truck,
-  order: ReliefOrder,
-  site: ReliefSite,
-  suppliers: RegionalSupplier[],
-  simTimeSec: number,
-  snapshot: RouteSnapshot | null,
+function applyAutonomousDispatch(params: {
+  item: AssignedTruckPlan;
+  chosenAlt: DecisionAlternative;
+  rejected: DecisionAlternative[];
+  confidence: ReturnType<typeof computeConfidence>;
+  nextSimTime: number;
+  geminiCache: GeminiCacheSnapshot | null;
+  decisionCounter: number;
+  newDecisions: DecisionCard[];
+  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+}): number {
+  const {
+    item,
+    chosenAlt,
+    rejected,
+    confidence,
+    nextSimTime,
+    geminiCache,
+    newDecisions,
+    pushFeed,
+  } = params;
+  const toSupRoute = item.primaryCandidate.toSupplierRoute;
+  item.truck.status = 'en_route_supplier';
+  item.truck.activeLeg = {
+    kind: 'to_supplier',
+    fromLabel: item.truck.currentLocationId === item.truck.id ? item.truck.name : 'Current site',
+    toLabel: item.supplier.name,
+    targetId: item.supplier.id,
+    routeKey: makePairKey(item.truck.currentLocationId, item.supplier.id),
+    variantIndex: toSupRoute.variantIndex,
+    geometry: toSupRoute.option.geometry,
+    totalDurationSec: toSupRoute.option.durationSec,
+    elapsedSec: 0,
+    etaMinutes: Number((toSupRoute.option.durationSec / 60).toFixed(1)),
+  };
+  const nextCounter = params.decisionCounter + 1;
+  newDecisions.push({
+    id: `dec_${nextCounter}`,
+    simTimeSec: nextSimTime,
+    truckId: item.truck.id,
+    truckName: item.truck.name,
+    chosen: chosenAlt,
+    additionalStops: item.additionalStops.map((s) => ({
+      siteName: s.siteName,
+      item: s.item,
+      quantity: s.quantity,
+      etaMinutes: s.etaMinutes,
+    })),
+    alternatives: rejected,
+    confidence,
+    autonomous: true,
+    whyText: getCachedOrTemplateWhy({
+      truckName: item.truck.name,
+      chosen: chosenAlt,
+      rejected,
+      additionalStopsCount: item.additionalStops.length,
+      geminiCache,
+    }),
+  });
+  pushFeed(
+    'dispatcher',
+    'Dispatcher',
+    `Dispatched ${item.truck.name} (ETA ${chosenAlt.etaMinutes.toFixed(1)} min, confidence ${confidence.total.toFixed(2)}) -> auto-approved.`
+  );
+  return nextCounter;
+}
+
+function emitTriageAndRouteFeed(
+  item: AssignedTruckPlan,
+  chosenAlt: DecisionAlternative,
   activeFloods: ActiveFlood[],
   weatherReadings: WeatherHazardReading[],
-  scarcityCap: number,
-  rejectedCooldowns: string[]
-): Omit<CandidateTrip, 'truckIndex' | 'orderIndex'> | null {
-  if (rejectedCooldowns.includes(`${truck.id}:${order.id}`)) return null;
-  const remainingNeed = order.quantity - order.fulfilledQuantity - order.reservedQuantity;
-  if (remainingNeed <= 0 || scarcityCap <= 0) return null;
-
-  const sitePt = turf.point([site.lng, site.lat]);
-  for (const flood of activeFloods) {
-    if (turf.booleanPointInPolygon(sitePt, turf.polygon([flood.polygon]))) return null;
-  }
-
-  const plannedQty = Math.min(remainingNeed, truck.capacity);
-  const waitingMinutes = Math.max(0, (simTimeSec - order.createdAtSimSec) / 60);
-  const siteValue = computeSiteValue(
-    site.tier,
-    site.vulnerable,
-    order.item,
-    waitingMinutes,
-    site.severity ?? 1.0
+  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void
+): void {
+  pushFeed(
+    'triage',
+    'Supply & Triage',
+    `${item.truck.name} -> ${chosenAlt.siteName} (${chosenAlt.siteTier}, ${chosenAlt.quantity} ${chosenAlt.item} reserved at ${chosenAlt.supplierName}, siteValue ${chosenAlt.siteValue.toFixed(2)}).`
   );
-  const truckCoords = findNodeCoords(truck.currentLocationId, suppliers, [site], truck);
-  let best: Omit<CandidateTrip, 'truckIndex' | 'orderIndex'> | null = null;
-
-  for (const sup of suppliers) {
-    const avail = sup.stock[order.item];
-    if (avail <= 0) continue;
-    const deliverableQty = Math.min(remainingNeed, scarcityCap, truck.capacity, avail);
-    if (deliverableQty <= 0) continue;
-
-    const legToSup = selectSafeRouteOption(
-      snapshot,
-      truck.currentLocationId,
-      sup.id,
-      truckCoords,
-      { lat: sup.lat, lng: sup.lng },
-      activeFloods,
-      weatherReadings
-    );
-    if (!legToSup) continue;
-
-    const legToSite = selectSafeRouteOption(
-      snapshot,
-      sup.id,
-      site.id,
-      { lat: sup.lat, lng: sup.lng },
-      { lat: site.lat, lng: site.lng },
-      activeFloods,
-      weatherReadings
-    );
-    if (!legToSite) continue;
-
-    const etaMinutes =
-      (legToSup.option.durationSec + LOADING_DURATION_SIM_SEC + legToSite.option.durationSec) / 60;
-    const riskPenaltyMinutes = Number(
-      (legToSup.hazard.riskPenaltyMinutes + legToSite.hazard.riskPenaltyMinutes).toFixed(1)
-    );
-    const cost = computeTripCost(etaMinutes, riskPenaltyMinutes, siteValue);
-    const hazardClearance = Math.min(
-      legToSup.hazard.hazardClearance,
-      legToSite.hazard.hazardClearance
-    );
-    const crossesHighRiskZone =
-      legToSup.hazard.crossesHighRiskZone || legToSite.hazard.crossesHighRiskZone;
-
-    const alt: DecisionAlternative = {
-      orderId: order.id,
-      siteId: site.id,
-      siteName: site.name,
-      siteTier: site.tier,
-      supplierId: sup.id,
-      supplierName: sup.name,
-      item: order.item,
-      quantity: deliverableQty,
-      etaMinutes: Number(etaMinutes.toFixed(1)),
-      riskPenaltyMinutes,
-      siteValue: Number(siteValue.toFixed(3)),
-      cost: Number(cost.toFixed(2)),
-      reasonTag: crossesHighRiskZone ? `${site.tier} (high-risk weather)` : `${site.tier} priority`,
-    };
-
-    if (!best || alt.cost < best.alt.cost) {
-      best = {
-        supplier: sup,
-        alt,
-        deliverableQty,
-        plannedQty,
-        toSupplierRoute: { option: legToSup.option, variantIndex: legToSup.variantIndex },
-        toSiteRoute: { option: legToSite.option, variantIndex: legToSite.variantIndex },
-        hazardClearance,
-        crossesHighRiskZone,
-      };
-    }
-  }
-  return best;
+  pushFeed(
+    'route',
+    'Route Safety',
+    item.primaryCandidate.crossesHighRiskZone
+      ? `WARNING: ${item.truck.name} route passes through high-risk rainfall zone (risk penalty +${chosenAlt.riskPenaltyMinutes} min).`
+      : activeFloods.length > 0 || weatherReadings.length > 0
+        ? `Checked active floods and rainfall: ${item.truck.name} path clear, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
+        : `No active hazards. Cached road route, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
+  );
 }
 
-export interface AssignedTruckPlan {
-  truck: Truck;
-  supplier: RegionalSupplier;
-  primaryCandidate: {
-    orderIndex: number;
-    alt: DecisionAlternative;
-    plannedQty: number;
-    toSupplierRoute: { option: RouteOption; variantIndex: number };
-    toSiteRoute: { option: RouteOption; variantIndex: number };
-    hazardClearance: number;
-    crossesHighRiskZone: boolean;
-  };
-  allOptions: Array<{ orderIndex: number; alt: DecisionAlternative }>;
-  remainingCap: number;
-  lastSiteId: string;
-  additionalStops: Array<{
-    orderId: string;
-    siteId: string;
-    siteName: string;
-    item: DecisionAlternative['item'];
-    quantity: number;
-    etaMinutes: number;
-  }>;
+function evaluateDispatchConfidence(params: {
+  item: AssignedTruckPlan;
+  chosenAlt: DecisionAlternative;
+  unclaimed: DecisionAlternative[];
+  nextSimTime: number;
+  lastWeatherPollSimSec: number;
+}) {
+  const { item, chosenAlt, unclaimed, nextSimTime, lastWeatherPollSimSec } = params;
+  const plannedQty = item.primaryCandidate.plannedQty;
+  const stockCertainty = plannedQty > 0 ? Math.min(1, chosenAlt.quantity / plannedQty) : 1;
+  const dataFreshness = computeDataFreshness(
+    nextSimTime,
+    lastWeatherPollSimSec,
+    item.truck.lastGpsReportSimSec
+  );
+  const gpsDropoutActive = nextSimTime < item.truck.gpsDropoutUntilSimSec;
+  const confidence = computeConfidence({
+    bestCost: chosenAlt.cost,
+    secondBestCost: unclaimed.length > 0 ? unclaimed[0].cost : null,
+    hazardClearance: item.primaryCandidate.hazardClearance,
+    dataFreshness,
+    stockCertainty,
+  });
+  return { dataFreshness, gpsDropoutActive, confidence };
 }
 
 /** Evaluates confidence, emits feed lines, and either dispatches or queues for Human Commander. */
@@ -201,164 +237,58 @@ export function finalizeTruckDispatch(params: {
     newDecisions,
     pushFeed,
   } = params;
-  let { decisionCounter } = params;
-
   const chosenAlt = item.primaryCandidate.alt;
-  const unclaimedAlternatives = item.allOptions
+  const unclaimed = item.allOptions
     .filter((opt) => !claimedOrderIndices.has(opt.orderIndex))
     .slice(0, 3)
     .map((opt) => opt.alt);
   const rejected =
-    unclaimedAlternatives.length > 0
-      ? unclaimedAlternatives
+    unclaimed.length > 0
+      ? unclaimed
       : item.allOptions
           .filter((opt) => opt.alt.orderId !== chosenAlt.orderId)
           .slice(0, 3)
           .map((opt) => opt.alt);
-
-  const secondBestCost = unclaimedAlternatives.length > 0 ? unclaimedAlternatives[0].cost : null;
-  const plannedQty = item.primaryCandidate.plannedQty;
-  const reservedQty = chosenAlt.quantity;
-  const stockCertainty = plannedQty > 0 ? Math.min(1, reservedQty / plannedQty) : 1;
-
-  const dataFreshness = computeDataFreshness(
+  const { dataFreshness, gpsDropoutActive, confidence } = evaluateDispatchConfidence({
+    item,
+    chosenAlt,
+    unclaimed,
     nextSimTime,
     lastWeatherPollSimSec,
-    item.truck.lastGpsReportSimSec
-  );
-  const gpsDropoutActive = nextSimTime < item.truck.gpsDropoutUntilSimSec;
-
-  const confidence = computeConfidence({
-    bestCost: chosenAlt.cost,
-    secondBestCost,
-    hazardClearance: item.primaryCandidate.hazardClearance,
-    dataFreshness,
-    stockCertainty,
   });
 
-  const needsCommander =
+  emitTriageAndRouteFeed(item, chosenAlt, activeFloods, weatherReadings, pushFeed);
+
+  if (
     gpsDropoutActive ||
     confidence.total < AUTONOMY_CONFIDENCE_THRESHOLD ||
-    item.primaryCandidate.crossesHighRiskZone;
-
-  const toSupRoute = item.primaryCandidate.toSupplierRoute;
-
-  pushFeed(
-    'triage',
-    'Supply & Triage',
-    `${item.truck.name} -> ${chosenAlt.siteName} (${chosenAlt.siteTier}, ${chosenAlt.quantity} ${chosenAlt.item} reserved at ${chosenAlt.supplierName}, siteValue ${chosenAlt.siteValue.toFixed(2)}).`
-  );
-  pushFeed(
-    'route',
-    'Route Safety',
     item.primaryCandidate.crossesHighRiskZone
-      ? `WARNING: ${item.truck.name} route passes through high-risk rainfall zone (risk penalty +${chosenAlt.riskPenaltyMinutes} min).`
-      : activeFloods.length > 0 || weatherReadings.length > 0
-        ? `Checked active floods and rainfall: ${item.truck.name} path clear, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
-        : `No active hazards. Cached road route, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
-  );
-
-  if (!needsCommander) {
-    item.truck.status = 'en_route_supplier';
-    item.truck.activeLeg = {
-      kind: 'to_supplier',
-      fromLabel: item.truck.currentLocationId === item.truck.id ? item.truck.name : 'Current site',
-      toLabel: item.supplier.name,
-      targetId: item.supplier.id,
-      routeKey: makePairKey(item.truck.currentLocationId, item.supplier.id),
-      variantIndex: toSupRoute.variantIndex,
-      geometry: toSupRoute.option.geometry,
-      totalDurationSec: toSupRoute.option.durationSec,
-      elapsedSec: 0,
-      etaMinutes: Number((toSupRoute.option.durationSec / 60).toFixed(1)),
-    };
-
-    decisionCounter += 1;
-
-    const whyText = getCachedOrTemplateWhy({
-      truckName: item.truck.name,
-      chosen: chosenAlt,
-      rejected,
-      additionalStopsCount: item.additionalStops.length,
-      geminiCache,
-    });
-
-    newDecisions.push({
-      id: `dec_${decisionCounter}`,
-      simTimeSec: nextSimTime,
-      truckId: item.truck.id,
-      truckName: item.truck.name,
-      chosen: chosenAlt,
-      additionalStops: item.additionalStops.map((s) => ({
-        siteName: s.siteName,
-        item: s.item,
-        quantity: s.quantity,
-        etaMinutes: s.etaMinutes,
-      })),
-      alternatives: rejected,
+  ) {
+    enqueueCommanderDispatch({
+      item,
+      chosenAlt,
+      unclaimedAlternatives: unclaimed,
       confidence,
-      autonomous: true,
-      whyText,
+      dataFreshness,
+      gpsDropoutActive,
+      nextSimTime,
+      commanderQueue,
+      geminiCache,
+      pushFeed,
     });
-
-    pushFeed(
-      'dispatcher',
-      'Dispatcher',
-      `Dispatched ${item.truck.name} (ETA ${chosenAlt.etaMinutes.toFixed(1)} min, confidence ${confidence.total.toFixed(2)}) -> auto-approved.`
-    );
-    return { autonomousDelta: 1, dispatchesDelta: 1, decisionCounter };
+    return { autonomousDelta: 0, dispatchesDelta: 0, decisionCounter: params.decisionCounter };
   }
 
-  item.truck.status = 'holding';
-  item.truck.resumeStatus = 'en_route_supplier';
-
-  const rerouteAlt =
-    unclaimedAlternatives.find((a) => a.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes) ?? null;
-  const gpsAgeMin = Math.max(0, (nextSimTime - item.truck.lastGpsReportSimSec) / 60);
-  const reason = gpsDropoutActive
-    ? `GPS dropout on ${item.truck.name} (stale ${gpsAgeMin.toFixed(1)}m)`
-    : item.primaryCandidate.crossesHighRiskZone
-      ? 'Route crosses high-risk rainfall zone'
-      : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
-
-  const advisoryText = gpsDropoutActive
-    ? `${item.truck.name} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`
-    : item.primaryCandidate.crossesHighRiskZone
-      ? (geminiCache?.advisories.high_risk ??
-        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.')
-      : (geminiCache?.advisories.low_confidence ??
-        `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`);
-
-  commanderQueue.push({
-    id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,
-    createdAtSimSec: nextSimTime,
-    remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
-    truckId: item.truck.id,
-    truckName: item.truck.name,
-    reason,
-    mode: 'dispatch',
+  const nextCounter = applyAutonomousDispatch({
+    item,
+    chosenAlt,
+    rejected,
     confidence,
-    primaryOption: chosenAlt,
-    rerouteOption: rerouteAlt,
-    primaryGeometry: item.primaryCandidate.toSiteRoute.option.geometry,
-    primaryDurationSec: item.primaryCandidate.toSiteRoute.option.durationSec,
-    primaryVariantIndex: item.primaryCandidate.toSiteRoute.variantIndex,
-    toSupplierGeometry: toSupRoute.option.geometry,
-    toSupplierDurationSec: toSupRoute.option.durationSec,
-    toSupplierVariantIndex: toSupRoute.variantIndex,
-    additionalStops: item.additionalStops,
-    safestAction: item.primaryCandidate.crossesHighRiskZone
-      ? rerouteAlt
-        ? 'reroute'
-        : 'reject'
-      : 'approve',
-    advisoryText,
+    nextSimTime,
+    geminiCache,
+    decisionCounter: params.decisionCounter,
+    newDecisions,
+    pushFeed,
   });
-
-  pushFeed(
-    'dispatcher',
-    'Dispatcher',
-    `Held ${item.truck.name} for Human Commander (${reason}, 20 s timer).`
-  );
-  return { autonomousDelta: 0, dispatchesDelta: 0, decisionCounter };
+  return { autonomousDelta: 1, dispatchesDelta: 1, decisionCounter: nextCounter };
 }

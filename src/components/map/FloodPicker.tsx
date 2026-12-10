@@ -91,21 +91,103 @@ function SavedShapePicker({
   );
 }
 
-export function FloodPicker({
-  onlineMode,
-  drawMode,
-  floodShapes,
-  activePreviewShapeId,
-  activeFloodCount,
-  drawnVertices,
-  onSetDrawMode,
-  onSelectShape,
-  onInjectSavedFlood,
-  onClearFloods,
-  onResetDrawn,
+function DrawnPolygonPicker({
+  drawnVerticesCount,
   onApplyDrawn,
-  onClose,
-}: FloodPickerProps) {
+  onResetDrawn,
+}: {
+  drawnVerticesCount: number;
+  onApplyDrawn: () => void;
+  onResetDrawn: () => void;
+}) {
+  return (
+    <div className="space-y-2 text-xs">
+      <p className="text-on-surface-muted">
+        Click 3 or more points on the map to draw a flood polygon (radius clamped to 1.6 km for
+        ORS).
+      </p>
+      <div className="font-mono text-mono-sm text-primary">
+        Vertices selected: {drawnVerticesCount}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={drawnVerticesCount < 3}
+          onClick={onApplyDrawn}
+          className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md disabled:opacity-45 inline-flex items-center justify-center gap-1"
+        >
+          <Check className="w-3.5 h-3.5" />
+          <span>Inject Drawn Flood</span>
+        </button>
+        <button
+          type="button"
+          onClick={onResetDrawn}
+          className="h-8 px-2 rounded bg-surface border border-outline text-on-surface-muted"
+        >
+          Reset pts
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FloodPickerModeTabs({
+  drawMode,
+  onSetDrawMode,
+  onResetDrawn,
+}: {
+  drawMode: boolean;
+  onSetDrawMode: (v: boolean) => void;
+  onResetDrawn: () => void;
+}) {
+  return (
+    <div className="flex gap-1">
+      <button
+        type="button"
+        onClick={() => {
+          onSetDrawMode(false);
+          onResetDrawn();
+        }}
+        className={`flex-1 py-1 rounded-sm font-label text-label-sm border ${
+          !drawMode
+            ? 'bg-primary-container border-primary text-on-primary-container'
+            : 'bg-surface border-outline text-on-surface-muted'
+        }`}
+      >
+        Saved Shapes
+      </button>
+      <button
+        type="button"
+        onClick={() => onSetDrawMode(true)}
+        className={`flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-sm font-label text-label-sm border ${
+          drawMode
+            ? 'bg-primary-container border-primary text-on-primary-container'
+            : 'bg-surface border-outline text-on-surface-muted'
+        }`}
+      >
+        <Pencil className="w-3 h-3" />
+        <span>Draw Polygon</span>
+      </button>
+    </div>
+  );
+}
+
+export function FloodPicker(props: FloodPickerProps) {
+  const {
+    onlineMode,
+    drawMode,
+    floodShapes,
+    activePreviewShapeId,
+    activeFloodCount,
+    drawnVertices,
+    onSetDrawMode,
+    onSelectShape,
+    onInjectSavedFlood,
+    onClearFloods,
+    onResetDrawn,
+    onApplyDrawn,
+    onClose,
+  } = props;
   return (
     <div
       role="region"
@@ -123,44 +205,18 @@ export function FloodPicker({
           <X className="w-4 h-4" />
         </button>
       </div>
-
       {!onlineMode && (
         <div className="font-mono text-[11px] px-2 py-1 rounded-sm bg-surface border border-outline text-warning">
           Offline: saved flood shapes only
         </div>
       )}
-
       {onlineMode && (
-        <div className="flex gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              onSetDrawMode(false);
-              onResetDrawn();
-            }}
-            className={`flex-1 py-1 rounded-sm font-label text-label-sm border ${
-              !drawMode
-                ? 'bg-primary-container border-primary text-on-primary-container'
-                : 'bg-surface border-outline text-on-surface-muted'
-            }`}
-          >
-            Saved Shapes
-          </button>
-          <button
-            type="button"
-            onClick={() => onSetDrawMode(true)}
-            className={`flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-sm font-label text-label-sm border ${
-              drawMode
-                ? 'bg-primary-container border-primary text-on-primary-container'
-                : 'bg-surface border-outline text-on-surface-muted'
-            }`}
-          >
-            <Pencil className="w-3 h-3" />
-            <span>Draw Polygon</span>
-          </button>
-        </div>
+        <FloodPickerModeTabs
+          drawMode={drawMode}
+          onSetDrawMode={onSetDrawMode}
+          onResetDrawn={onResetDrawn}
+        />
       )}
-
       {!drawMode ? (
         <SavedShapePicker
           floodShapes={floodShapes}
@@ -171,33 +227,11 @@ export function FloodPicker({
           onClearFloods={onClearFloods}
         />
       ) : (
-        <div className="space-y-2 text-xs">
-          <p className="text-on-surface-muted">
-            Click 3 or more points on the map to draw a flood polygon (radius clamped to 1.6 km for
-            ORS).
-          </p>
-          <div className="font-mono text-mono-sm text-primary">
-            Vertices selected: {drawnVertices.length}
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={drawnVertices.length < 3}
-              onClick={onApplyDrawn}
-              className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md disabled:opacity-45 inline-flex items-center justify-center gap-1"
-            >
-              <Check className="w-3.5 h-3.5" />
-              <span>Inject Drawn Flood</span>
-            </button>
-            <button
-              type="button"
-              onClick={onResetDrawn}
-              className="h-8 px-2 rounded bg-surface border border-outline text-on-surface-muted"
-            >
-              Reset pts
-            </button>
-          </div>
-        </div>
+        <DrawnPolygonPicker
+          drawnVerticesCount={drawnVertices.length}
+          onApplyDrawn={onApplyDrawn}
+          onResetDrawn={onResetDrawn}
+        />
       )}
     </div>
   );

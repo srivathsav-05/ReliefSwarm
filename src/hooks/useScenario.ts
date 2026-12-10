@@ -31,123 +31,144 @@ interface UseScenarioParams {
   vijayawadaWeatherRef: MutableRefObject<WeatherSnapshot | null>;
 }
 
+function buildLiveSourceLabel(live: LiveHazardsFeed): string {
+  const dischargeLabel =
+    live.riverDischargeM3s !== null ? `${live.riverDischargeM3s} m3/s` : 'unavailable';
+  const gdacsLabel = live.gdacsEvents !== null ? String(live.gdacsEvents.length) : 'unavailable';
+  return `Live: Open-Meteo + GloFAS (${dischargeLabel}) + GDACS (${gdacsLabel})`;
+}
+
+async function fetchReplayPack(choice: ScenarioChoiceId): Promise<ScenarioPack | null> {
+  try {
+    const res = await fetch(`/cache/scenarios/${choice}.json`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as ScenarioPack;
+  } catch (err) {
+    console.error('Failed to load replay scenario:', err);
+    return null;
+  }
+}
+
+async function loadVijayawadaOrLive(params: {
+  choice: 'vijayawada-scripted' | 'live-andhra';
+  snapshotRef: MutableRefObject<RouteSnapshot | null>;
+  weatherRef: MutableRefObject<WeatherSnapshot | null>;
+  vijayawadaSnapshotRef: MutableRefObject<RouteSnapshot | null>;
+  vijayawadaWeatherRef: MutableRefObject<WeatherSnapshot | null>;
+  loadLiveAndhraFeed: UseScenarioParams['loadLiveAndhraFeed'];
+  setSnapshot: Dispatch<SetStateAction<RouteSnapshot | null>>;
+  setRoutesStatus: Dispatch<SetStateAction<'loading' | 'ready' | 'error'>>;
+  setOnlineMode: (v: boolean) => void;
+  setLiveWeatherEnabled: (v: boolean) => void;
+  setLoadingReplay: (v: boolean) => void;
+  setLiveFeed: (feed: LiveHazardsFeed | null) => void;
+  setLiveStatusText: (msg: string | null) => void;
+  setScenarioChoice: (c: ScenarioChoiceId) => void;
+  setActiveScenario: (s: ScenarioPack | null) => void;
+  setSimState: Dispatch<SetStateAction<SimulationState>>;
+  setEventPickerOpen: (v: boolean) => void;
+}) {
+  params.setScenarioChoice(params.choice);
+  params.setActiveScenario(null);
+  if (params.vijayawadaSnapshotRef.current) {
+    params.snapshotRef.current = params.vijayawadaSnapshotRef.current;
+    params.setSnapshot(params.vijayawadaSnapshotRef.current);
+    params.setRoutesStatus('ready');
+  }
+  if (params.vijayawadaWeatherRef.current) {
+    params.weatherRef.current = params.vijayawadaWeatherRef.current;
+  }
+  const fresh = createInitialSimulationState();
+  if (params.choice === 'live-andhra') {
+    params.setOnlineMode(true);
+    params.setLiveWeatherEnabled(true);
+    const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      lat: p.lat,
+      lng: p.lng,
+    }));
+    params.setLoadingReplay(true);
+    try {
+      const live = await params.loadLiveAndhraFeed(pts);
+      if (live.weatherReadings?.length) fresh.weatherReadings = live.weatherReadings;
+      fresh.weatherSourceLabel = buildLiveSourceLabel(live);
+    } finally {
+      params.setLoadingReplay(false);
+    }
+  } else {
+    params.setLiveFeed(null);
+    params.setLiveStatusText(null);
+  }
+  params.setSimState(fresh);
+  params.setEventPickerOpen(false);
+}
+
 /** Manages scenario selection (scripted Vijayawada, historical Nellore replay, or Live Andhra). */
 export function useScenario(params: UseScenarioParams) {
-  const {
-    stopAutoPlay,
-    setBenchmarkReport,
-    setLastIntakeNotice,
-    setOnlineMode,
-    setLiveWeatherEnabled,
-    setSimState,
-    setSnapshot,
-    setRoutesStatus,
-    setActiveTab,
-    setLiveFeed,
-    setLiveStatusText,
-    loadLiveAndhraFeed,
-    snapshotRef,
-    weatherRef,
-    vijayawadaSnapshotRef,
-    vijayawadaWeatherRef,
-  } = params;
-
   const [scenarioChoice, setScenarioChoice] = useState<ScenarioChoiceId>('vijayawada-scripted');
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
   const [eventPickerOpen, setEventPickerOpen] = useState(true);
   const [loadingReplay, setLoadingReplay] = useState(false);
   const [selectedGdacsId, setSelectedGdacsId] = useState<string | null>(null);
 
-  const handleSelectScenario = async (choice: ScenarioChoiceId) => {
-    stopAutoPlay();
-    setBenchmarkReport(null);
-    setLastIntakeNotice(null);
-    setSelectedGdacsId(null);
-
-    if (choice === 'vijayawada-scripted' || choice === 'live-andhra') {
-      setScenarioChoice(choice);
-      setActiveScenario(null);
-      if (vijayawadaSnapshotRef.current) {
-        snapshotRef.current = vijayawadaSnapshotRef.current;
-        setSnapshot(vijayawadaSnapshotRef.current);
-        setRoutesStatus('ready');
-      }
-      if (vijayawadaWeatherRef.current) {
-        weatherRef.current = vijayawadaWeatherRef.current;
-      }
-      const fresh = createInitialSimulationState();
-      if (choice === 'live-andhra') {
-        setOnlineMode(true);
-        setLiveWeatherEnabled(true);
-        const pts = (vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
-          id: p.id,
-          name: p.name,
-          lat: p.lat,
-          lng: p.lng,
-        }));
-        setLoadingReplay(true);
-        try {
-          const live = await loadLiveAndhraFeed(pts);
-          if (live.weatherReadings && live.weatherReadings.length > 0) {
-            fresh.weatherReadings = live.weatherReadings;
-          }
-          const dischargeLabel =
-            live.riverDischargeM3s !== null ? `${live.riverDischargeM3s} m3/s` : 'unavailable';
-          const gdacsLabel =
-            live.gdacsEvents !== null ? String(live.gdacsEvents.length) : 'unavailable';
-          fresh.weatherSourceLabel = `Live: Open-Meteo + GloFAS (${dischargeLabel}) + GDACS (${gdacsLabel})`;
-        } finally {
-          setLoadingReplay(false);
-        }
-      } else {
-        setLiveFeed(null);
-        setLiveStatusText(null);
-      }
-      setSimState(fresh);
-      setEventPickerOpen(false);
-      return;
-    }
-
-    setLoadingReplay(true);
-    try {
-      const res = await fetch(`/cache/scenarios/${choice}.json`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const pack = (await res.json()) as ScenarioPack;
-      setScenarioChoice(choice);
-      setActiveScenario(pack);
-      snapshotRef.current = pack.routes;
-      weatherRef.current = pack.weather;
-      setSnapshot(pack.routes);
-      setRoutesStatus('ready');
-      setLiveFeed(null);
-      setLiveStatusText(null);
-      setSimState(createInitialSimulationState(pack));
-      setActiveTab('data');
-      setEventPickerOpen(false);
-    } catch (err) {
-      console.error('Failed to load replay scenario:', err);
-    } finally {
-      setLoadingReplay(false);
-    }
-  };
-
   const handleRefreshLive = async () => {
     setSelectedGdacsId(null);
-    const pts = (vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
+    const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
       id: p.id,
       name: p.name,
       lat: p.lat,
       lng: p.lng,
     }));
-    const live = await loadLiveAndhraFeed(pts);
-    const dischargeLabel =
-      live.riverDischargeM3s !== null ? `${live.riverDischargeM3s} m3/s` : 'unavailable';
-    const gdacsLabel = live.gdacsEvents !== null ? String(live.gdacsEvents.length) : 'unavailable';
-    setSimState((prev) => ({
+    const live = await params.loadLiveAndhraFeed(pts);
+    params.setSimState((prev) => ({
       ...prev,
       weatherReadings: live.weatherReadings ?? prev.weatherReadings,
-      weatherSourceLabel: `Live: Open-Meteo + GloFAS (${dischargeLabel}) + GDACS (${gdacsLabel})`,
+      weatherSourceLabel: buildLiveSourceLabel(live),
     }));
+  };
+
+  const handleSelectScenario = async (choice: ScenarioChoiceId) => {
+    const {
+      snapshotRef,
+      weatherRef,
+      setSnapshot,
+      setRoutesStatus,
+      setLiveFeed,
+      setLiveStatusText,
+      setSimState,
+      setActiveTab,
+    } = params;
+    params.stopAutoPlay();
+    params.setBenchmarkReport(null);
+    params.setLastIntakeNotice(null);
+    setSelectedGdacsId(null);
+    if (choice === 'vijayawada-scripted' || choice === 'live-andhra') {
+      await loadVijayawadaOrLive({
+        ...params,
+        choice,
+        setLoadingReplay,
+        setScenarioChoice,
+        setActiveScenario,
+        setEventPickerOpen,
+      });
+      return;
+    }
+    setLoadingReplay(true);
+    const pack = await fetchReplayPack(choice);
+    setLoadingReplay(false);
+    if (!pack) return;
+    setScenarioChoice(choice);
+    setActiveScenario(pack);
+    snapshotRef.current = pack.routes;
+    weatherRef.current = pack.weather;
+    setSnapshot(pack.routes);
+    setRoutesStatus('ready');
+    setLiveFeed(null);
+    setLiveStatusText(null);
+    setSimState(createInitialSimulationState(pack));
+    setActiveTab('data');
+    setEventPickerOpen(false);
   };
 
   return {

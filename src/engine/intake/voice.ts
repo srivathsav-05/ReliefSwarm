@@ -8,18 +8,15 @@ export type VoiceOrderResult =
 
 const VALID_ITEMS = new Set<SupplyItem>(['Water', 'Medkits', 'Food', 'Blankets']);
 
-function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): VoiceOrderResult {
-  const transcript =
-    typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
-      ? obj.transcript.trim().replace(/\u2014/g, '-')
-      : '';
-  const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
-  const validItem = VALID_ITEMS.has(obj.item as SupplyItem) ? (obj.item as SupplyItem) : null;
-  const peopleCount =
-    typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
-      ? Math.round(obj.people)
-      : null;
+function extractVoiceTranscript(obj: Record<string, unknown>): string {
+  return typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
+    ? obj.transcript.trim().replace(/\u2014/g, '-')
+    : '';
+}
 
+function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): VoiceOrderResult {
+  const transcript = extractVoiceTranscript(obj);
+  const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
   if (!matchedSite) {
     return {
       ok: false,
@@ -29,6 +26,11 @@ function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): V
         : 'Could not match a site from voice recording. Edit and add it as text?',
     };
   }
+  const validItem = VALID_ITEMS.has(obj.item as SupplyItem) ? (obj.item as SupplyItem) : null;
+  const peopleCount =
+    typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
+      ? Math.round(obj.people)
+      : null;
   if (!validItem || peopleCount === null || typeof obj.urgent !== 'boolean') {
     return {
       ok: false,

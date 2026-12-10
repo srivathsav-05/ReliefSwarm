@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { AppWorkspace } from './components/AppWorkspace';
 import { CommanderDock } from './components/CommanderDock';
-import { ErrorBoundary } from './components/ErrorBoundary';
-import { EventPickerModal } from './components/EventPickerModal';
+import { EventPickerModal, type ScenarioChoiceId } from './components/EventPickerModal';
 import { FooterBar } from './components/FooterBar';
-import { MapView } from './components/MapView';
-import { RightPanel, type PanelTab } from './components/RightPanel';
+import { type PanelTab } from './components/RightPanel';
 import { TopBar } from './components/TopBar';
 import { createInitialSimulationState } from './engine/simulator';
 import { useAutoPlay } from './hooks/useAutoPlay';
@@ -16,7 +15,44 @@ import { useScenario } from './hooks/useScenario';
 import { useSimulationLoop } from './hooks/useSimulationLoop';
 import type { ScenarioPack, WeatherHazardReading } from './types/domain';
 
-export function App() {
+function buildScenarioLabel(activeScenario: ScenarioPack | null, choice: ScenarioChoiceId): string {
+  if (activeScenario) return 'Nellore (Replay 2023)';
+  return choice === 'live-andhra' ? 'Live: Andhra Hazards' : 'Vijayawada (Simulated)';
+}
+
+function buildScenarioFooterText(
+  activeScenario: ScenarioPack | null,
+  choice: ScenarioChoiceId,
+  fetchedAt?: string
+): string | undefined {
+  if (activeScenario) {
+    return 'Census 2011 + Open-Meteo (2023) + GloFAS + OSM Overpass | Fleet & stock: Simulated';
+  }
+  if (choice === 'live-andhra') {
+    const hhmm = fetchedAt ? new Date(fetchedAt).toISOString().slice(11, 16) : '--:--';
+    return `Live data: Open-Meteo, GloFAS, GDACS, fetched ${hhmm}`;
+  }
+  return undefined;
+}
+
+function buildScreenReaderTexts(
+  commanderHead: ReturnType<typeof createInitialSimulationState>['commanderQueue'][number] | null,
+  benchmarkDone: boolean,
+  activeFloods: ReturnType<typeof createInitialSimulationState>['activeFloods']
+) {
+  const srAlert = commanderHead
+    ? `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. The safest option (${commanderHead.safestAction}) is applied after 20 seconds.`
+    : '';
+  const latestFloodName = activeFloods[activeFloods.length - 1]?.name;
+  const srStatus = benchmarkDone
+    ? 'Benchmark finished. Results are in the Benchmark tab.'
+    : latestFloodName
+      ? `Flood zone active: ${latestFloodName}. Routes are being checked.`
+      : '';
+  return { srAlert, srStatus };
+}
+
+function useAppCoreHooks() {
   const [onlineMode, setOnlineMode] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
   const [liveWeatherEnabled, setLiveWeatherEnabled] = useState(false);
@@ -26,145 +62,159 @@ export function App() {
   const liveWeatherBridgeRef = useRef<WeatherHazardReading[] | null>(null);
   const executeBenchmarkRef = useRef<() => void>(() => undefined);
 
-  const {
-    autoPlayActive,
-    setAutoPlayActive,
-    autoPlayStage,
-    setAutoPlayStage,
-    stopAutoPlay,
-    advanceAutoPlayOnTick,
-  } = useAutoPlay();
-
+  const autoPlay = useAutoPlay();
   const loop = useSimulationLoop({
     onlineMode,
     liveWeatherEnabled,
     liveWeatherRef: liveWeatherBridgeRef,
     activeScenarioRef,
     executeBenchmark: () => executeBenchmarkRef.current(),
-    advanceAutoPlayOnTick,
-    stopAutoPlay,
+    advanceAutoPlayOnTick: autoPlay.advanceAutoPlayOnTick,
+    stopAutoPlay: autoPlay.stopAutoPlay,
   });
-
-  const {
-    benchmarkReport,
-    setBenchmarkReport,
-    benchmarkRunning,
-    benchmarkProgress,
-    executeBenchmark,
-  } = useBenchmarkWorker({
+  const benchmark = useBenchmarkWorker({
     snapshotRef: loop.snapshotRef,
     weatherRef: loop.weatherRef,
     activeScenarioRef,
     setActiveTab,
   });
+  const live = useLiveHazards({ onlineMode, liveWeatherEnabled, weatherRef: loop.weatherRef });
+  useEffect(() => {
+    executeBenchmarkRef.current = benchmark.executeBenchmark;
+  }, [benchmark.executeBenchmark]);
+  useEffect(() => {
+    liveWeatherBridgeRef.current = live.liveWeatherRef.current;
+  }, [live.liveFeed, live.liveWeatherRef]);
 
-  const {
-    liveWeatherRef,
-    liveFeed,
-    setLiveFeed,
-    liveRefreshing,
-    liveStatusText,
-    setLiveStatusText,
-    loadLiveAndhraFeed,
-  } = useLiveHazards({
+  return {
     onlineMode,
+    setOnlineMode,
+    rateLimited,
+    setRateLimited,
     liveWeatherEnabled,
-    weatherRef: loop.weatherRef,
-  });
+    setLiveWeatherEnabled,
+    injectFloodOpen,
+    setInjectFloodOpen,
+    activeTab,
+    setActiveTab,
+    activeScenarioRef,
+    autoPlay,
+    loop,
+    benchmark,
+    live,
+  };
+}
 
-  useEffect(() => {
-    executeBenchmarkRef.current = executeBenchmark;
-  }, [executeBenchmark]);
-
-  useEffect(() => {
-    liveWeatherBridgeRef.current = liveWeatherRef.current;
-  }, [liveFeed, liveWeatherRef]);
+function useAppOrchestration() {
+  const core = useAppCoreHooks();
+  const { loop, benchmark, live, autoPlay, onlineMode, rateLimited, activeScenarioRef } = core;
 
   const commander = useCommander({
     simState: loop.simState,
     setSimState: loop.setSimState,
     onlineMode,
     rateLimited,
-    setRateLimited,
+    setRateLimited: core.setRateLimited,
     activeScenarioRef,
     snapshotRef: loop.snapshotRef,
     geminiCacheRef: loop.geminiCacheRef,
   });
-
   const intake = useIntake({
     simState: loop.simState,
     setSimState: loop.setSimState,
     onlineMode,
     rateLimited,
-    setRateLimited,
+    setRateLimited: core.setRateLimited,
     activeScenarioRef,
     geminiCacheRef: loop.geminiCacheRef,
     triggerFloodWithOptionalOnlineRouting: commander.triggerFloodWithOptionalOnlineRouting,
   });
-
   const scenario = useScenario({
-    stopAutoPlay,
-    setBenchmarkReport,
+    stopAutoPlay: autoPlay.stopAutoPlay,
+    setBenchmarkReport: benchmark.setBenchmarkReport,
     setLastIntakeNotice: intake.setLastIntakeNotice,
-    setOnlineMode,
-    setLiveWeatherEnabled,
+    setOnlineMode: core.setOnlineMode,
+    setLiveWeatherEnabled: core.setLiveWeatherEnabled,
     setSimState: loop.setSimState,
     setSnapshot: loop.setSnapshot,
     setRoutesStatus: loop.setRoutesStatus,
-    setActiveTab,
-    setLiveFeed,
-    setLiveStatusText,
-    loadLiveAndhraFeed,
+    setActiveTab: core.setActiveTab,
+    setLiveFeed: live.setLiveFeed,
+    setLiveStatusText: live.setLiveStatusText,
+    loadLiveAndhraFeed: live.loadLiveAndhraFeed,
     snapshotRef: loop.snapshotRef,
     weatherRef: loop.weatherRef,
     vijayawadaSnapshotRef: loop.vijayawadaSnapshotRef,
     vijayawadaWeatherRef: loop.vijayawadaWeatherRef,
   });
-
   useEffect(() => {
     activeScenarioRef.current = scenario.activeScenario;
-  }, [scenario.activeScenario]);
-
-  const handleResetAll = () => {
-    loop.handleReset();
-    intake.setLastIntakeNotice(null);
-  };
+  }, [scenario.activeScenario, activeScenarioRef]);
 
   const handleToggleAutoPlay = () => {
     if (loop.routesStatus !== 'ready') return;
-    if (autoPlayActive) {
-      stopAutoPlay();
-      return;
-    }
+    if (autoPlay.autoPlayActive) return autoPlay.stopAutoPlay();
     const fresh = createInitialSimulationState(activeScenarioRef.current ?? undefined);
     fresh.runState = 'running';
     fresh.speedMultiplier = 5;
     loop.setSimState(fresh);
-    setActiveTab('overview');
-    setAutoPlayActive(true);
-    setAutoPlayStage(
+    core.setActiveTab('overview');
+    autoPlay.setAutoPlayActive(true);
+    autoPlay.setAutoPlayStage(
       'Auto-Play: Wave 1 & GGH Hospital vs Benz Circle Depot -> Waiting for demo flood'
     );
   };
 
-  const routeCount = loop.snapshot ? Object.keys(loop.snapshot.pairs).length : 0;
-  const routeProvider = loop.snapshot ? loop.snapshot.provider : null;
-  const selectedGdacsEvent =
-    scenario.scenarioChoice === 'live-andhra' && scenario.selectedGdacsId
-      ? (liveFeed?.gdacsEvents?.find((ev) => ev.id === scenario.selectedGdacsId) ?? null)
-      : null;
+  return { ...core, commander, intake, scenario, handleToggleAutoPlay };
+}
 
-  const commanderHead = loop.simState.commanderQueue[0] ?? null;
-  const srAlert = commanderHead
-    ? `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. The safest option (${commanderHead.safestAction}) is applied after 20 seconds.`
-    : '';
-  const floodCount = loop.simState.activeFloods.length;
-  const latestFloodName = loop.simState.activeFloods[floodCount - 1]?.name;
-  const srStatus = benchmarkReport
-    ? 'Benchmark finished. Results are in the Benchmark tab.'
-    : floodCount > 0 && latestFloodName
-      ? `Flood zone active: ${latestFloodName}. Routes are being checked.`
-      : '';
+function buildTopBarProps(app: ReturnType<typeof useAppOrchestration>) {
+  const routeCount = app.loop.snapshot ? Object.keys(app.loop.snapshot.pairs).length : 0;
+  const routeProvider = app.loop.snapshot ? app.loop.snapshot.provider : null;
+  return {
+    runState: app.loop.simState.runState,
+    simTimeSec: app.loop.simState.simTimeSec,
+    speedMultiplier: app.loop.simState.speedMultiplier,
+    routeCount,
+    routeProvider,
+    routesStatus: app.loop.routesStatus,
+    onlineMode: app.onlineMode,
+    rateLimited: app.rateLimited,
+    injectFloodOpen: app.injectFloodOpen,
+    autoPlayActive: app.autoPlay.autoPlayActive,
+    benchmarkRunning: app.benchmark.benchmarkRunning,
+    benchmarkProgress: app.benchmark.benchmarkProgress,
+    scenarioLabel: buildScenarioLabel(app.scenario.activeScenario, app.scenario.scenarioChoice),
+    isLiveMode: app.scenario.scenarioChoice === 'live-andhra',
+    liveRefreshing: app.live.liveRefreshing,
+    onRefreshLive: () => void app.scenario.handleRefreshLive(),
+    onOpenEventPicker: () => app.scenario.setEventPickerOpen(true),
+    onStartPause: app.loop.handleStartPause,
+    onReset: () => {
+      app.loop.handleReset();
+      app.intake.setLastIntakeNotice(null);
+    },
+    onSpeedChange: app.loop.handleSpeedChange,
+    onToggleOnline: () => {
+      app.setOnlineMode((v) => !v);
+      app.setRateLimited(false);
+    },
+    onToggleInjectFlood: () => app.setInjectFloodOpen((v) => !v),
+    onGpsDropout: app.commander.handleGpsDropout,
+    onRunBenchmark: app.benchmark.executeBenchmark,
+    onToggleAutoPlay: app.handleToggleAutoPlay,
+  };
+}
+
+export function App() {
+  const app = useAppOrchestration();
+  const routeCount = app.loop.snapshot ? Object.keys(app.loop.snapshot.pairs).length : 0;
+  const routeProvider = app.loop.snapshot ? app.loop.snapshot.provider : null;
+  const { srAlert, srStatus } = buildScreenReaderTexts(
+    app.loop.simState.commanderQueue[0] ?? null,
+    Boolean(app.benchmark.benchmarkReport),
+    app.loop.simState.activeFloods
+  );
 
   return (
     <div className="h-screen w-screen flex flex-col bg-surface text-on-surface overflow-hidden">
@@ -177,141 +227,46 @@ export function App() {
       <div className="sr-only" role="status" aria-live="polite">
         {srStatus}
       </div>
-      <TopBar
-        runState={loop.simState.runState}
-        simTimeSec={loop.simState.simTimeSec}
-        speedMultiplier={loop.simState.speedMultiplier}
-        routeCount={routeCount}
-        routeProvider={routeProvider}
-        routesStatus={loop.routesStatus}
-        onlineMode={onlineMode}
-        rateLimited={rateLimited}
-        injectFloodOpen={injectFloodOpen}
-        autoPlayActive={autoPlayActive}
-        benchmarkRunning={benchmarkRunning}
-        benchmarkProgress={benchmarkProgress}
-        scenarioLabel={
-          scenario.activeScenario
-            ? 'Nellore (Replay 2023)'
-            : scenario.scenarioChoice === 'live-andhra'
-              ? 'Live: Andhra Hazards'
-              : 'Vijayawada (Simulated)'
-        }
-        isLiveMode={scenario.scenarioChoice === 'live-andhra'}
-        liveRefreshing={liveRefreshing}
-        onRefreshLive={() => void scenario.handleRefreshLive()}
-        onOpenEventPicker={() => scenario.setEventPickerOpen(true)}
-        onStartPause={loop.handleStartPause}
-        onReset={handleResetAll}
-        onSpeedChange={loop.handleSpeedChange}
-        onToggleOnline={() => {
-          setOnlineMode((v) => !v);
-          setRateLimited(false);
-        }}
-        onToggleInjectFlood={() => setInjectFloodOpen((v) => !v)}
-        onGpsDropout={commander.handleGpsDropout}
-        onRunBenchmark={executeBenchmark}
-        onToggleAutoPlay={handleToggleAutoPlay}
+      <TopBar {...buildTopBarProps(app)} />
+      <AppWorkspace
+        loop={app.loop}
+        onlineMode={app.onlineMode}
+        rateLimited={app.rateLimited}
+        liveWeatherEnabled={app.liveWeatherEnabled}
+        setLiveWeatherEnabled={app.setLiveWeatherEnabled}
+        injectFloodOpen={app.injectFloodOpen}
+        setInjectFloodOpen={app.setInjectFloodOpen}
+        activeTab={app.activeTab}
+        setActiveTab={app.setActiveTab}
+        scenario={app.scenario}
+        live={app.live}
+        intake={app.intake}
+        commander={app.commander}
+        benchmark={app.benchmark}
+        autoPlay={app.autoPlay}
       />
-
-      <main
-        aria-label="Relief operations"
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr]"
-      >
-        <section
-          aria-label="Map of trucks, Regional Suppliers, relief sites and flood zones"
-          className="min-h-[340px] h-full"
-        >
-          <ErrorBoundary label="Map View">
-            <MapView
-              suppliers={loop.simState.suppliers}
-              sites={loop.simState.sites}
-              orders={loop.simState.orders}
-              trucks={loop.simState.trucks}
-              activeFloods={loop.simState.activeFloods}
-              weatherReadings={loop.simState.weatherReadings}
-              weatherSourceLabel={
-                liveWeatherEnabled && onlineMode
-                  ? 'Rainfall: Live (Open-Meteo current)'
-                  : loop.simState.weatherSourceLabel
-              }
-              onlineMode={onlineMode}
-              injectFloodOpen={injectFloodOpen}
-              mapCenter={scenario.activeScenario?.mapCenter}
-              mapZoom={scenario.activeScenario?.mapZoom}
-              floodShapes={scenario.activeScenario?.floodShapes}
-              gdacsEvents={scenario.scenarioChoice === 'live-andhra' ? liveFeed?.gdacsEvents : null}
-              selectedGdacsId={scenario.selectedGdacsId}
-              focusGdacsEvent={selectedGdacsEvent}
-              onSelectGdacsEvent={(ev) => scenario.setSelectedGdacsId(ev.id)}
-              onCloseInjectFlood={() => setInjectFloodOpen(false)}
-              onInjectSavedFlood={commander.handleInjectSavedFlood}
-              onInjectDrawnFlood={commander.handleInjectDrawnFlood}
-              onClearFloods={commander.handleClearFloods}
-            />
-          </ErrorBoundary>
-        </section>
-        <div className="min-h-0 h-full overflow-hidden">
-          <ErrorBoundary label="Operations Panel">
-            <RightPanel
-              state={loop.simState}
-              onlineMode={onlineMode && !rateLimited}
-              liveWeatherEnabled={liveWeatherEnabled}
-              onToggleLiveWeather={() => setLiveWeatherEnabled((v) => !v)}
-              onSubmitNeed={intake.handleSubmitNeed}
-              lastIntakeNotice={intake.lastIntakeNotice}
-              benchmarkReport={benchmarkReport}
-              benchmarkRunning={benchmarkRunning}
-              benchmarkProgress={benchmarkProgress}
-              onRunBenchmark={executeBenchmark}
-              activeTab={activeTab}
-              onTabChange={setActiveTab}
-              autoPlayStage={autoPlayStage}
-              dataSources={scenario.activeScenario?.dataSources}
-              dischargeTimeline={scenario.activeScenario?.dischargeTimeline}
-              onSubmitVoiceAudio={intake.handleSubmitVoiceAudio}
-              onSubmitFloodPhoto={intake.handleSubmitFloodPhoto}
-              liveStatusText={liveStatusText}
-              liveFeed={scenario.scenarioChoice === 'live-andhra' ? liveFeed : null}
-              liveRefreshing={liveRefreshing}
-              onRefreshLive={() => void scenario.handleRefreshLive()}
-              selectedGdacsId={scenario.selectedGdacsId}
-              onSelectGdacsEvent={(ev) => scenario.setSelectedGdacsId(ev.id)}
-            />
-          </ErrorBoundary>
-        </div>
-      </main>
-
       <CommanderDock
-        queue={loop.simState.commanderQueue}
-        onResolve={commander.handleCommanderResolve}
+        queue={app.loop.simState.commanderQueue}
+        onResolve={app.commander.handleCommanderResolve}
       />
-
       <EventPickerModal
-        open={scenario.eventPickerOpen}
-        currentChoice={scenario.scenarioChoice}
-        loadingReplay={scenario.loadingReplay}
-        onSelect={(choice) => void scenario.handleSelectScenario(choice)}
-        onClose={() => scenario.setEventPickerOpen(false)}
+        open={app.scenario.eventPickerOpen}
+        currentChoice={app.scenario.scenarioChoice}
+        loadingReplay={app.scenario.loadingReplay}
+        onSelect={(choice) => void app.scenario.handleSelectScenario(choice)}
+        onClose={() => app.scenario.setEventPickerOpen(false)}
       />
-
       <FooterBar
         routeCount={routeCount}
         routeProvider={routeProvider}
-        routesStatus={loop.routesStatus}
-        onlineMode={onlineMode}
-        rateLimited={rateLimited}
-        scenarioFooterText={
-          scenario.activeScenario
-            ? 'Census 2011 + Open-Meteo (2023) + GloFAS + OSM Overpass | Fleet & stock: Simulated'
-            : scenario.scenarioChoice === 'live-andhra'
-              ? `Live data: Open-Meteo, GloFAS, GDACS, fetched ${
-                  liveFeed?.fetchedAt
-                    ? new Date(liveFeed.fetchedAt).toISOString().slice(11, 16)
-                    : '--:--'
-                }`
-              : undefined
-        }
+        routesStatus={app.loop.routesStatus}
+        onlineMode={app.onlineMode}
+        rateLimited={app.rateLimited}
+        scenarioFooterText={buildScenarioFooterText(
+          app.scenario.activeScenario,
+          app.scenario.scenarioChoice,
+          app.live.liveFeed?.fetchedAt
+        )}
       />
     </div>
   );

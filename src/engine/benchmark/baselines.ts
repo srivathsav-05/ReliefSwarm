@@ -3,6 +3,8 @@ import { SAVED_FLOOD_SHAPES } from '../../data/floodShapes';
 import { INITIAL_SITES, INITIAL_SUPPLIERS, INITIAL_TRUCKS } from '../../data/vijayawada';
 import type {
   RegionalSupplier,
+  ReliefOrder,
+  ReliefSite,
   RouteOption,
   RouteSnapshot,
   ScenarioPack,
@@ -19,8 +21,65 @@ import { computeRunMetrics } from './metrics';
 import type { SingleRunResult } from './types';
 import type { GeneratedVariation } from './variations';
 
+function findBestBaselineChoice(
+  state: BaselineMutableState,
+  availableTrucks: BaselineTruck[],
+  ord: ReliefOrder,
+  site: ReliefSite,
+  remNeed: number
+) {
+  let best: {
+    truckIdx: number;
+    truck: BaselineTruck;
+    sup: RegionalSupplier;
+    routeToSup: RouteOption;
+    qty: number;
+    etaSec: number;
+  } | null = null;
+  const avoid = state.policy === 'normal_dispatch';
+  for (let ti = 0; ti < availableTrucks.length; ti += 1) {
+    const tr = availableTrucks[ti];
+    if (tr.abortedCooldown?.has(ord.id)) continue;
+    for (const sup of state.suppliers) {
+      const avail = sup.stock[ord.item];
+      if (avail <= 0) continue;
+      const toSup = pickBaselineRoute(
+        state.snapshot,
+        state.activeFloods,
+        tr.currentLocationId,
+        sup.id,
+        { lat: tr.lat, lng: tr.lng },
+        { lat: sup.lat, lng: sup.lng },
+        avoid
+      );
+      const toSite = pickBaselineRoute(
+        state.snapshot,
+        state.activeFloods,
+        sup.id,
+        site.id,
+        { lat: sup.lat, lng: sup.lng },
+        { lat: site.lat, lng: site.lng },
+        avoid
+      );
+      if (!toSup || !toSite) continue;
+      const etaSec = toSup.durationSec + toSite.durationSec;
+      if (!best || etaSec < best.etaSec) {
+        best = {
+          truckIdx: ti,
+          truck: tr,
+          sup,
+          routeToSup: toSup,
+          qty: Math.min(remNeed, tr.capacity, avail),
+          etaSec,
+        };
+      }
+    }
+  }
+  return best;
+}
+
 function dispatchBaselineOrders(state: BaselineMutableState, t: number): void {
-  const { trucks, orders, sites, suppliers, snapshot, activeFloods, policy } = state;
+  const { trucks, orders, sites, policy } = state;
   const idleTrucks = trucks.filter((tr) => tr.status === 'idle');
   const openOrders = orders.filter(
     (o) =>
@@ -46,56 +105,9 @@ function dispatchBaselineOrders(state: BaselineMutableState, t: number): void {
     const site = sites.find((s) => s.id === ord.siteId)!;
     const remNeed = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
     if (remNeed <= 0) continue;
-
-    let best: {
-      truckIdx: number;
-      truck: BaselineTruck;
-      sup: RegionalSupplier;
-      routeToSup: RouteOption;
-      qty: number;
-      etaSec: number;
-    } | null = null;
-
-    for (let ti = 0; ti < availableTrucks.length; ti += 1) {
-      const tr = availableTrucks[ti];
-      if (tr.abortedCooldown?.has(ord.id)) continue;
-      for (const sup of suppliers) {
-        const avail = sup.stock[ord.item];
-        if (avail <= 0) continue;
-        const toSup = pickBaselineRoute(
-          snapshot,
-          activeFloods,
-          tr.currentLocationId,
-          sup.id,
-          { lat: tr.lat, lng: tr.lng },
-          { lat: sup.lat, lng: sup.lng },
-          policy === 'normal_dispatch'
-        );
-        const toSite = pickBaselineRoute(
-          snapshot,
-          activeFloods,
-          sup.id,
-          site.id,
-          { lat: sup.lat, lng: sup.lng },
-          { lat: site.lat, lng: site.lng },
-          policy === 'normal_dispatch'
-        );
-        if (!toSup || !toSite) continue;
-        const etaSec = toSup.durationSec + toSite.durationSec;
-        if (!best || etaSec < best.etaSec) {
-          best = {
-            truckIdx: ti,
-            truck: tr,
-            sup,
-            routeToSup: toSup,
-            qty: Math.min(remNeed, tr.capacity, avail),
-            etaSec,
-          };
-        }
-      }
-    }
-
+    const best = findBestBaselineChoice(state, availableTrucks, ord, site, remNeed);
     if (!best || best.qty <= 0) continue;
+
     availableTrucks.splice(best.truckIdx, 1);
     best.sup.stock[ord.item] -= best.qty;
     best.sup.reserved[ord.item] += best.qty;
@@ -129,6 +141,38 @@ function dispatchBaselineOrders(state: BaselineMutableState, t: number): void {
       etaMinutes: Number((best.routeToSup.durationSec / 60).toFixed(1)),
     };
     state.totalDispatches += 1;
+  }
+}
+
+function triggerBaselineDueRequests(
+  state: BaselineMutableState,
+  variation: GeneratedVariation,
+  triggered: Set<string>,
+  t: number
+): void {
+  for (const req of variation.requests) {
+    if (req.triggerAtSimSec > t || triggered.has(req.id)) continue;
+    triggered.add(req.id);
+    const site = state.sites.find((s) => s.id === req.siteId);
+    if (!site) continue;
+    site.needs[req.item] += req.quantity;
+    state.orders.push({
+      id: `ord_${String(state.orders.length + 1).padStart(2, '0')}`,
+      siteId: site.id,
+      siteName: site.name,
+      siteTier: site.tier,
+      item: req.item,
+      quantity: req.quantity,
+      reservedQuantity: 0,
+      fulfilledQuantity: 0,
+      status: 'created',
+      createdAtSimSec: t,
+      reservedAtSimSec: null,
+      pickedUpAtSimSec: null,
+      deliveredAtSimSec: null,
+      assignedTruckId: null,
+      assignedSupplierId: null,
+    });
   }
 }
 
@@ -172,33 +216,7 @@ export function runBaselineVariation(
   let windowStartSec = variation.floodTimeSec;
 
   for (let t = 10; t <= 5400; t += 10) {
-    for (const req of variation.requests) {
-      if (req.triggerAtSimSec <= t && !triggered.has(req.id)) {
-        triggered.add(req.id);
-        const site = state.sites.find((s) => s.id === req.siteId);
-        if (site) {
-          site.needs[req.item] += req.quantity;
-          state.orders.push({
-            id: `ord_${String(state.orders.length + 1).padStart(2, '0')}`,
-            siteId: site.id,
-            siteName: site.name,
-            siteTier: site.tier,
-            item: req.item,
-            quantity: req.quantity,
-            reservedQuantity: 0,
-            fulfilledQuantity: 0,
-            status: 'created',
-            createdAtSimSec: t,
-            reservedAtSimSec: null,
-            pickedUpAtSimSec: null,
-            deliveredAtSimSec: null,
-            assignedTruckId: null,
-            assignedSupplierId: null,
-          });
-        }
-      }
-    }
-
+    triggerBaselineDueRequests(state, variation, triggered, t);
     if (state.activeFloods.length === 0 && t >= variation.floodTimeSec && floodShapes.length > 0) {
       const candidateShape = floodShapes[shapeIdx % floodShapes.length];
       const poly = turf.polygon([candidateShape.polygon]);
@@ -222,7 +240,6 @@ export function runBaselineVariation(
         windowStartSec = t;
       }
     }
-
     stepBaselineTrucks(state, t, 10);
     dispatchBaselineOrders(state, t);
   }

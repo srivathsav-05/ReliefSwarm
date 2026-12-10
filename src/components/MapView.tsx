@@ -83,28 +83,53 @@ function MapViewportSync({
   return null;
 }
 
-export function MapView({
-  suppliers,
-  sites,
-  orders,
-  trucks,
-  activeFloods,
-  weatherReadings,
-  weatherSourceLabel,
-  onlineMode,
-  injectFloodOpen,
-  mapCenter = VIJAYAWADA_CENTER,
-  mapZoom = 13,
-  floodShapes = SAVED_FLOOD_SHAPES,
-  gdacsEvents = null,
-  selectedGdacsId = null,
-  focusGdacsEvent = null,
-  onSelectGdacsEvent,
-  onCloseInjectFlood,
-  onInjectSavedFlood,
-  onInjectDrawnFlood,
-  onClearFloods,
-}: MapViewProps) {
+function MapLayers(
+  props: MapViewProps & {
+    drawMode: boolean;
+    previewShape: FloodShape | undefined;
+    drawnVertices: LngLat[];
+  }
+) {
+  return (
+    <>
+      <WeatherLayer
+        weatherReadings={props.weatherReadings}
+        weatherSourceLabel={props.weatherSourceLabel}
+      />
+      <FloodLayer
+        activeFloods={props.activeFloods}
+        injectFloodOpen={props.injectFloodOpen}
+        onlineMode={props.onlineMode}
+        drawMode={props.drawMode}
+        previewShape={props.previewShape}
+        drawnVertices={props.drawnVertices}
+      />
+      <SupplierLayer suppliers={props.suppliers} />
+      <SiteLayer sites={props.sites} orders={props.orders} />
+      <GdacsLayer
+        gdacsEvents={props.gdacsEvents ?? null}
+        selectedGdacsId={props.selectedGdacsId ?? null}
+        onSelectGdacsEvent={props.onSelectGdacsEvent}
+      />
+      <TruckLayer trucks={props.trucks} />
+    </>
+  );
+}
+
+export function MapView(props: MapViewProps) {
+  const {
+    activeFloods,
+    onlineMode,
+    injectFloodOpen,
+    mapCenter = VIJAYAWADA_CENTER,
+    mapZoom = 13,
+    floodShapes = SAVED_FLOOD_SHAPES,
+    focusGdacsEvent = null,
+    onCloseInjectFlood,
+    onInjectSavedFlood,
+    onInjectDrawnFlood,
+    onClearFloods,
+  } = props;
   const [previewShapeId, setPreviewShapeId] = useState<string>(floodShapes[0]?.id ?? '');
   const [drawMode, setDrawMode] = useState(false);
   const [drawnVertices, setDrawnVertices] = useState<LngLat[]>([]);
@@ -112,7 +137,6 @@ export function MapView({
   const activePreviewShapeId = floodShapes.some((s) => s.id === previewShapeId)
     ? previewShapeId
     : (floodShapes[0]?.id ?? '');
-
   const previewShape = useMemo(
     () => floodShapes.find((s) => s.id === activePreviewShapeId) ?? floodShapes[0],
     [floodShapes, activePreviewShapeId]
@@ -120,8 +144,7 @@ export function MapView({
 
   const handleApplyDrawn = () => {
     if (drawnVertices.length < 3) return;
-    const { polygon } = clampFloodPolygon(drawnVertices);
-    onInjectDrawnFlood(polygon);
+    onInjectDrawnFlood(clampFloodPolygon(drawnVertices).polygon);
     setDrawnVertices([]);
     setDrawMode(false);
   };
@@ -144,25 +167,13 @@ export function MapView({
           enabled={injectFloodOpen && onlineMode && drawMode}
           onAddPoint={(pt) => setDrawnVertices((prev) => [...prev, pt])}
         />
-        <WeatherLayer weatherReadings={weatherReadings} weatherSourceLabel={weatherSourceLabel} />
-        <FloodLayer
-          activeFloods={activeFloods}
-          injectFloodOpen={injectFloodOpen}
-          onlineMode={onlineMode}
+        <MapLayers
+          {...props}
           drawMode={drawMode}
           previewShape={previewShape}
           drawnVertices={drawnVertices}
         />
-        <SupplierLayer suppliers={suppliers} />
-        <SiteLayer sites={sites} orders={orders} />
-        <GdacsLayer
-          gdacsEvents={gdacsEvents}
-          selectedGdacsId={selectedGdacsId}
-          onSelectGdacsEvent={onSelectGdacsEvent}
-        />
-        <TruckLayer trucks={trucks} />
       </MapContainer>
-
       {injectFloodOpen && (
         <FloodPicker
           onlineMode={onlineMode}
@@ -180,7 +191,6 @@ export function MapView({
           onClose={onCloseInjectFlood}
         />
       )}
-
       <MapLegend />
     </div>
   );

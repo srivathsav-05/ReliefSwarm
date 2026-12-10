@@ -29,6 +29,41 @@ interface UseCommanderParams {
   geminiCacheRef: MutableRefObject<GeminiCacheSnapshot | null>;
 }
 
+async function computeOnlineFloodOverrides(
+  simState: SimulationState,
+  flood: ActiveFlood,
+  setRateLimited: (v: boolean) => void
+) {
+  const overrides = new Map<
+    string,
+    { status: 'rerouted' | 'blocked'; option: RouteOption | null }
+  >();
+  const nextFloods = [...simState.activeFloods, flood];
+  for (const truck of simState.trucks) {
+    if (
+      (truck.status !== 'en_route_supplier' && truck.status !== 'en_route_site') ||
+      !truck.activeLeg
+    ) {
+      continue;
+    }
+    const destId = truck.activeLeg.targetId;
+    const dest =
+      simState.suppliers.find((s) => s.id === destId) ??
+      simState.sites.find((s) => s.id === destId);
+    if (!dest) continue;
+    const res = await resolveOnlineFloodReroute({
+      truck,
+      destCoords: { lat: dest.lat, lng: dest.lng },
+      activeFloods: nextFloods,
+      onRateLimit: () => setRateLimited(true),
+    });
+    if (res.status !== 'rate_limited') {
+      overrides.set(truck.id, { status: res.status, option: res.option });
+    }
+  }
+  return overrides;
+}
+
 /** Manages flood injection/clearing, GPS dropout chaos testing, and Human Commander resolution. */
 export function useCommander({
   simState,
@@ -41,47 +76,18 @@ export function useCommander({
   geminiCacheRef,
 }: UseCommanderParams) {
   const triggerFloodWithOptionalOnlineRouting = async (flood: ActiveFlood) => {
-    if (onlineMode && !rateLimited) {
-      const overrides = new Map<
-        string,
-        { status: 'rerouted' | 'blocked'; option: RouteOption | null }
-      >();
-      const nextFloods = [...simState.activeFloods, flood];
-      for (const truck of simState.trucks) {
-        if (
-          (truck.status === 'en_route_supplier' || truck.status === 'en_route_site') &&
-          truck.activeLeg
-        ) {
-          const destId = truck.activeLeg.targetId;
-          const dest =
-            simState.suppliers.find((s) => s.id === destId) ??
-            simState.sites.find((s) => s.id === destId);
-          if (!dest) continue;
-          const res = await resolveOnlineFloodReroute({
-            truck,
-            destCoords: { lat: dest.lat, lng: dest.lng },
-            activeFloods: nextFloods,
-            onRateLimit: () => setRateLimited(true),
-          });
-          if (res.status !== 'rate_limited') {
-            overrides.set(truck.id, { status: res.status, option: res.option });
-          }
-        }
-      }
-      setSimState((prev) =>
-        applyInjectedFlood(
-          prev,
-          flood,
-          snapshotRef.current,
-          overrides.size > 0 ? overrides : undefined,
-          geminiCacheRef.current
-        )
-      );
-      return;
-    }
-
+    const overrides =
+      onlineMode && !rateLimited
+        ? await computeOnlineFloodOverrides(simState, flood, setRateLimited)
+        : undefined;
     setSimState((prev) =>
-      applyInjectedFlood(prev, flood, snapshotRef.current, undefined, geminiCacheRef.current)
+      applyInjectedFlood(
+        prev,
+        flood,
+        snapshotRef.current,
+        overrides && overrides.size > 0 ? overrides : undefined,
+        geminiCacheRef.current
+      )
     );
   };
 

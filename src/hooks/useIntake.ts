@@ -4,6 +4,7 @@ import {
   analyzeFloodPhotoInput,
   parseReliefNeedInput,
   parseVoiceOrderInput,
+  type PhotoHazardResult,
 } from '../engine/geminiClient';
 import { addAdHocOrder } from '../engine/simulator';
 import type {
@@ -24,6 +25,17 @@ interface UseIntakeParams {
   triggerFloodWithOptionalOnlineRouting: (flood: ActiveFlood) => Promise<void>;
 }
 
+function formatPhotoNotice(analysis: PhotoHazardResult): string {
+  if (!analysis.ok) return analysis.summary;
+  if (analysis.flooded && analysis.confidence >= 0.7) {
+    return `Photo-to-Reroute (${analysis.source}, conf ${analysis.confidence.toFixed(2)}): ${analysis.summary}`;
+  }
+  if (analysis.flooded) {
+    return `Photo check (${analysis.source}): ${analysis.summary} (confidence ${analysis.confidence.toFixed(2)} < 0.70, no flood injected)`;
+  }
+  return `Photo check (${analysis.source}): No flooding detected. ${analysis.summary}`;
+}
+
 /** Manages text, voice, and photo field intake without fabricating results on failure. */
 export function useIntake({
   simState,
@@ -36,12 +48,13 @@ export function useIntake({
   triggerFloodWithOptionalOnlineRouting,
 }: UseIntakeParams) {
   const [lastIntakeNotice, setLastIntakeNotice] = useState<string | null>(null);
+  const canUseOnline = onlineMode && !rateLimited;
 
   const handleSubmitNeed = async (text: string): Promise<boolean> => {
     const result = await parseReliefNeedInput({
       text,
       sites: simState.sites,
-      onlineMode: onlineMode && !rateLimited,
+      onlineMode: canUseOnline,
       geminiCache: geminiCacheRef.current,
       onRateLimit: () => setRateLimited(true),
     });
@@ -64,7 +77,7 @@ export function useIntake({
       base64Data,
       mimeType,
       sites: simState.sites,
-      onlineMode: onlineMode && !rateLimited,
+      onlineMode: canUseOnline,
       onRateLimit: () => setRateLimited(true),
     });
     if (!result.ok) {
@@ -84,14 +97,10 @@ export function useIntake({
       base64Data,
       mimeType,
       locationHint: targetShape?.name ?? fileName,
-      onlineMode: onlineMode && !rateLimited,
+      onlineMode: canUseOnline,
       onRateLimit: () => setRateLimited(true),
     });
-    if (!analysis.ok) {
-      setLastIntakeNotice(analysis.summary);
-      return;
-    }
-    if (analysis.flooded && analysis.confidence >= 0.7 && targetShape) {
+    if (analysis.ok && analysis.flooded && analysis.confidence >= 0.7 && targetShape) {
       await triggerFloodWithOptionalOnlineRouting({
         id: `fl_photo_${Date.now()}`,
         name: `Photo: ${targetShape.name}`,
@@ -100,20 +109,8 @@ export function useIntake({
         polygon: targetShape.polygon,
         createdAtSimSec: simState.simTimeSec,
       });
-      setLastIntakeNotice(
-        `Photo-to-Reroute (${analysis.source}, conf ${analysis.confidence.toFixed(2)}): ${analysis.summary}`
-      );
-      return;
     }
-    if (analysis.flooded) {
-      setLastIntakeNotice(
-        `Photo check (${analysis.source}): ${analysis.summary} (confidence ${analysis.confidence.toFixed(2)} < 0.70, no flood injected)`
-      );
-      return;
-    }
-    setLastIntakeNotice(
-      `Photo check (${analysis.source}): No flooding detected. ${analysis.summary}`
-    );
+    setLastIntakeNotice(formatPhotoNotice(analysis));
   };
 
   return {

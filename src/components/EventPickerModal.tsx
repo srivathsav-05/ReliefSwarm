@@ -10,6 +10,99 @@ interface EventPickerModalProps {
   onClose: () => void;
 }
 
+function ScenarioOptionCard({
+  choice,
+  title,
+  badge,
+  badgeClass,
+  description,
+  icon,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  choice: ScenarioChoiceId;
+  title: string;
+  badge: string;
+  badgeClass: string;
+  description: string;
+  icon?: React.ReactNode;
+  selected: boolean;
+  disabled: boolean;
+  onSelect: (c: ScenarioChoiceId) => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={() => onSelect(choice)}
+      className={`w-full text-left p-3 rounded border transition-colors ${
+        selected
+          ? 'bg-primary-container/30 border-primary'
+          : 'bg-surface border-outline hover:border-outline-strong'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-title text-title-sm text-on-surface inline-flex items-center gap-1.5">
+          {icon}
+          {title}
+        </span>
+        <span className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${badgeClass}`}>
+          {badge}
+        </span>
+      </div>
+      <p className="text-xs text-on-surface-muted mt-1">{description}</p>
+    </button>
+  );
+}
+
+function ScenarioOptions({
+  currentChoice,
+  loadingReplay,
+  onSelect,
+}: {
+  currentChoice: ScenarioChoiceId;
+  loadingReplay: boolean;
+  onSelect: (choice: ScenarioChoiceId) => void;
+}) {
+  return (
+    <div className="p-4 space-y-2.5">
+      <ScenarioOptionCard
+        choice="vijayawada-scripted"
+        title="Scripted demo (Vijayawada)"
+        badge="Simulated + 2024 Rain"
+        badgeClass="bg-surface-elevated border-outline text-on-surface-muted"
+        description="12 relief sites, 6 trucks, 3 Regional Suppliers, GGH Hospital scarcity headline, and 5 Budameru/Krishna flood shapes."
+        selected={currentChoice === 'vijayawada-scripted'}
+        disabled={loadingReplay}
+        onSelect={onSelect}
+      />
+      <ScenarioOptionCard
+        choice="nellore-2023-michaung"
+        title="Replay: Nellore Cyclone Michaung (Dec 3-6, 2023)"
+        badge="Real Data (Offline)"
+        badgeClass="bg-success-container text-on-success-container border-success/40"
+        icon={<Calendar className="w-3.5 h-3.5 text-primary" aria-hidden="true" />}
+        description="Census 2011 mandal populations (Indukurpet, Kovur, Buchireddipalem, Kodavalur, Muthukur), Open-Meteo rainfall, GloFAS river discharge, and OSM Overpass hospitals. Fleet and supplier stock are Simulated."
+        selected={currentChoice === 'nellore-2023-michaung'}
+        disabled={loadingReplay}
+        onSelect={onSelect}
+      />
+      <ScenarioOptionCard
+        choice="live-andhra"
+        title="Live: Current Hazards (Open-Meteo + GloFAS + GDACS)"
+        badge="Live Feeds"
+        badgeClass="bg-warning-container text-on-warning-container border-warning/40"
+        icon={<Radio className="w-3.5 h-3.5 text-warning" aria-hidden="true" />}
+        description="Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS flood/cyclone alerts (with cached offline fallback). Fleet and stock remain Simulated."
+        selected={currentChoice === 'live-andhra'}
+        disabled={loadingReplay}
+        onSelect={onSelect}
+      />
+    </div>
+  );
+}
+
 export function EventPickerModal({
   open,
   currentChoice,
@@ -43,84 +136,11 @@ export function EventPickerModal({
             <X className="w-4 h-4" />
           </button>
         </div>
-
-        <div className="p-4 space-y-2.5">
-          <button
-            type="button"
-            disabled={loadingReplay}
-            onClick={() => onSelect('vijayawada-scripted')}
-            className={`w-full text-left p-3 rounded border transition-colors ${
-              currentChoice === 'vijayawada-scripted'
-                ? 'bg-primary-container/30 border-primary'
-                : 'bg-surface border-outline hover:border-outline-strong'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-title text-title-sm text-on-surface">
-                Scripted demo (Vijayawada)
-              </span>
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
-                Simulated + 2024 Rain
-              </span>
-            </div>
-            <p className="text-xs text-on-surface-muted mt-1">
-              12 relief sites, 6 trucks, 3 Regional Suppliers, GGH Hospital scarcity headline, and 5
-              Budameru/Krishna flood shapes.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            disabled={loadingReplay}
-            onClick={() => onSelect('nellore-2023-michaung')}
-            className={`w-full text-left p-3 rounded border transition-colors ${
-              currentChoice === 'nellore-2023-michaung'
-                ? 'bg-primary-container/30 border-primary'
-                : 'bg-surface border-outline hover:border-outline-strong'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-title text-title-sm text-on-surface inline-flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                Replay: Nellore Cyclone Michaung (Dec 3-6, 2023)
-              </span>
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container border border-success/40">
-                Real Data (Offline)
-              </span>
-            </div>
-            <p className="text-xs text-on-surface-muted mt-1">
-              Census 2011 mandal populations (Indukurpet, Kovur, Buchireddipalem, Kodavalur,
-              Muthukur), Open-Meteo rainfall, GloFAS river discharge, and OSM Overpass hospitals.
-              Fleet and supplier stock are Simulated.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            disabled={loadingReplay}
-            onClick={() => onSelect('live-andhra')}
-            className={`w-full text-left p-3 rounded border transition-colors ${
-              currentChoice === 'live-andhra'
-                ? 'bg-primary-container/30 border-primary'
-                : 'bg-surface border-outline hover:border-outline-strong'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-title text-title-sm text-on-surface inline-flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 text-warning" aria-hidden="true" />
-                Live: Current Hazards (Open-Meteo + GloFAS + GDACS)
-              </span>
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container border border-warning/40">
-                Live Feeds
-              </span>
-            </div>
-            <p className="text-xs text-on-surface-muted mt-1">
-              Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS flood/cyclone
-              alerts (with cached offline fallback). Fleet and stock remain Simulated.
-            </p>
-          </button>
-        </div>
-
+        <ScenarioOptions
+          currentChoice={currentChoice}
+          loadingReplay={loadingReplay}
+          onSelect={onSelect}
+        />
         <div className="px-4 py-2.5 bg-surface border-t border-outline flex items-center justify-between text-[11px] text-on-surface-muted">
           <span>
             {loadingReplay

@@ -14,6 +14,32 @@ export interface LiveHazardsFeed {
   summaryText: string;
 }
 
+function buildUnavailableFeed(reason: string): LiveHazardsFeed {
+  return {
+    fetchedAt: new Date().toISOString(),
+    source: 'unavailable',
+    weatherReadings: null,
+    riverDischargeM3s: null,
+    gdacsEvents: null,
+    errors: [`/api/live-hazards: ${reason}`],
+    summaryText: `Live feeds unavailable (${reason}).`,
+  };
+}
+
+function formatSummary(
+  weatherReadings: WeatherHazardReading[] | null,
+  dischargeM3s: number | null,
+  gdacs: LiveGdacsAlert[] | null
+): string {
+  const rainText = weatherReadings
+    ? `rain peak ${weatherReadings.reduce((m, r) => Math.max(m, r.precipitationMm), 0).toFixed(1)} mm/h`
+    : 'rain unavailable';
+  const dischargeText =
+    dischargeM3s !== null ? `GloFAS ${dischargeM3s.toFixed(1)} m3/s` : 'GloFAS unavailable';
+  const gdacsText = gdacs !== null ? `${gdacs.length} GDACS alerts` : 'GDACS unavailable';
+  return `Live: ${rainText}, ${dischargeText}, ${gdacsText}.`;
+}
+
 /** Fetches current Open-Meteo rainfall, GloFAS discharge, and GDACS alerts via /api/live-hazards. */
 export async function fetchLiveHazardsFeed(params: {
   points: Array<{ id: string; name: string; lat: number; lng: number }>;
@@ -31,19 +57,9 @@ export async function fetchLiveHazardsFeed(params: {
       body: JSON.stringify({ points, centerLat, centerLng }),
       signal: AbortSignal.timeout(9000),
     });
-
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      const reason = errBody.error ?? `HTTP ${res.status}`;
-      return {
-        fetchedAt: new Date().toISOString(),
-        source: 'unavailable',
-        weatherReadings: null,
-        riverDischargeM3s: null,
-        gdacsEvents: null,
-        errors: [`/api/live-hazards: ${reason}`],
-        summaryText: `Live feeds unavailable (${reason}).`,
-      };
+      return buildUnavailableFeed(errBody.error ?? `HTTP ${res.status}`);
     }
 
     const data = (await res.json()) as LiveHazardsApiResponse;
@@ -58,21 +74,10 @@ export async function fetchLiveHazardsFeed(params: {
         }))
       : null;
 
-    const rainText = weatherReadings
-      ? `rain peak ${weatherReadings.reduce((m, r) => Math.max(m, r.precipitationMm), 0).toFixed(1)} mm/h`
-      : 'rain unavailable';
-    const dischargeText =
-      data.dischargeM3s !== null
-        ? `GloFAS ${data.dischargeM3s.toFixed(1)} m3/s`
-        : 'GloFAS unavailable';
-    const gdacsText =
-      data.gdacs !== null ? `${data.gdacs.length} GDACS alerts` : 'GDACS unavailable';
-
     const okCount =
-      (weatherReadings !== null ? 1 : 0) +
-      (data.dischargeM3s !== null ? 1 : 0) +
-      (data.gdacs !== null ? 1 : 0);
-
+      Number(weatherReadings !== null) +
+      Number(data.dischargeM3s !== null) +
+      Number(data.gdacs !== null);
     return {
       fetchedAt: data.fetchedAt,
       source: okCount === 3 ? 'live' : okCount > 0 ? 'partial' : 'unavailable',
@@ -80,18 +85,9 @@ export async function fetchLiveHazardsFeed(params: {
       riverDischargeM3s: data.dischargeM3s,
       gdacsEvents: data.gdacs,
       errors: data.errors ?? [],
-      summaryText: `Live: ${rainText}, ${dischargeText}, ${gdacsText}.`,
+      summaryText: formatSummary(weatherReadings, data.dischargeM3s, data.gdacs),
     };
   } catch (err) {
-    const reason = err instanceof Error ? err.message : 'network error';
-    return {
-      fetchedAt: new Date().toISOString(),
-      source: 'unavailable',
-      weatherReadings: null,
-      riverDischargeM3s: null,
-      gdacsEvents: null,
-      errors: [`/api/live-hazards: ${reason}`],
-      summaryText: `Live feeds unavailable (${reason}).`,
-    };
+    return buildUnavailableFeed(err instanceof Error ? err.message : 'network error');
   }
 }

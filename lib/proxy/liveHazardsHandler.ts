@@ -68,6 +68,174 @@ function parsePoints(body: Record<string, unknown>): LiveSamplePointInput[] {
   return valid.length > 0 ? valid : DEFAULT_SAMPLE_POINTS;
 }
 
+async function parseRainResult(
+  res: PromiseSettledResult<Response>,
+  points: LiveSamplePointInput[],
+  errors: string[]
+): Promise<LiveRainPoint[] | null> {
+  if (res.status !== 'fulfilled') {
+    errors.push('Open-Meteo rainfall: unreachable');
+    return null;
+  }
+  if (!res.value.ok) {
+    errors.push(`Open-Meteo rainfall: HTTP ${res.value.status}`);
+    return null;
+  }
+  try {
+    const raw = (await res.value.json()) as unknown;
+    const arr = Array.isArray(raw) ? raw : [raw];
+    return points.map((pt, idx) => {
+      const entry = arr[idx] as { current?: { precipitation?: number; rain?: number } } | undefined;
+      const mm = Number((entry?.current?.rain ?? entry?.current?.precipitation ?? 0).toFixed(2));
+      return { ...pt, mmPerHour: mm };
+    });
+  } catch {
+    errors.push('Open-Meteo rainfall: invalid JSON');
+    return null;
+  }
+}
+
+async function parseDischargeResult(
+  res: PromiseSettledResult<Response>,
+  errors: string[]
+): Promise<number | null> {
+  if (res.status !== 'fulfilled') {
+    errors.push('GloFAS discharge: unreachable');
+    return null;
+  }
+  if (!res.value.ok) {
+    errors.push(`GloFAS discharge: HTTP ${res.value.status}`);
+    return null;
+  }
+  try {
+    const flData = (await res.value.json()) as {
+      daily?: { river_discharge?: Array<number | null> };
+    };
+    const vals = (flData.daily?.river_discharge ?? []).filter(
+      (v): v is number => typeof v === 'number' && Number.isFinite(v)
+    );
+    if (vals.length > 0) return Number(Math.max(...vals).toFixed(2));
+    errors.push('GloFAS discharge: no daily readings');
+    return null;
+  } catch {
+    errors.push('GloFAS discharge: invalid JSON');
+    return null;
+  }
+}
+
+interface RawGdacsFeature {
+  properties?: {
+    eventid?: number | string;
+    eventtype?: string;
+    name?: string;
+    alertlevel?: string;
+    country?: string;
+    fromdate?: string;
+    todate?: string;
+    url?: { report?: string };
+  };
+  geometry?: { coordinates?: [number, number] };
+}
+
+function extractGdacsDates(props: RawGdacsFeature['properties'], windowStartMs: number) {
+  const rawFrom = (props?.fromdate ?? props?.todate ?? '').slice(0, 10);
+  const rawTo = (props?.todate ?? props?.fromdate ?? '').slice(0, 10);
+  const toMs = rawTo ? Date.parse(`${rawTo}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(toMs) || toMs < windowStartMs) return null;
+  return { rawFrom: rawFrom || rawTo, rawTo, toMs };
+}
+
+function resolveGdacsCoordsAndUrl(
+  props: RawGdacsFeature['properties'],
+  id: string,
+  type: string,
+  coords: [number, number] | undefined,
+  centerLat: number,
+  centerLng: number
+) {
+  const defaultUrl = `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`;
+  return {
+    lng: coords?.[0] ?? centerLng,
+    lat: coords?.[1] ?? centerLat,
+    url: props?.url?.report ?? defaultUrl,
+  };
+}
+
+function resolveGdacsMeta(
+  props: RawGdacsFeature['properties'],
+  idx: number,
+  coords: [number, number] | undefined,
+  centerLat: number,
+  centerLng: number
+) {
+  const id = String(props?.eventid ?? idx);
+  const type = props?.eventtype ?? 'FL';
+  const loc = resolveGdacsCoordsAndUrl(props, id, type, coords, centerLat, centerLng);
+  return {
+    id,
+    type,
+    name: props?.name ?? 'GDACS Flood/Cyclone Alert',
+    alertLevel: props?.alertlevel ?? 'Orange',
+    country: props?.country ?? 'Unknown',
+    ...loc,
+  };
+}
+
+function mapGdacsFeature(
+  f: RawGdacsFeature,
+  idx: number,
+  windowStartMs: number,
+  activeCutoffMs: number,
+  centerLat: number,
+  centerLng: number
+): { toMs: number; alert: LiveGdacsAlert } | null {
+  const dates = extractGdacsDates(f.properties, windowStartMs);
+  if (!dates) return null;
+  const meta = resolveGdacsMeta(f.properties, idx, f.geometry?.coordinates, centerLat, centerLng);
+  return {
+    toMs: dates.toMs,
+    alert: {
+      ...meta,
+      date: dates.rawTo,
+      fromDate: dates.rawFrom,
+      toDate: dates.rawTo,
+      status: dates.toMs >= activeCutoffMs ? 'Active' : 'Recent (ended)',
+    },
+  };
+}
+
+async function parseGdacsResult(
+  res: PromiseSettledResult<Response>,
+  windowStartMs: number,
+  activeCutoffMs: number,
+  centerLat: number,
+  centerLng: number,
+  errors: string[]
+): Promise<LiveGdacsAlert[] | null> {
+  if (res.status !== 'fulfilled') {
+    errors.push('GDACS alerts: unreachable');
+    return null;
+  }
+  if (!res.value.ok) {
+    errors.push(`GDACS alerts: HTTP ${res.value.status}`);
+    return null;
+  }
+  try {
+    const gdData = (await res.value.json()) as { features?: RawGdacsFeature[] };
+    return (gdData.features ?? [])
+      .map((f, idx) => mapGdacsFeature(f, idx, windowStartMs, activeCutoffMs, centerLat, centerLng))
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) =>
+        a.alert.status !== b.alert.status ? (a.alert.status === 'Active' ? -1 : 1) : b.toMs - a.toMs
+      )
+      .slice(0, 10)
+      .map((item) => item.alert);
+  } catch {
+    errors.push('GDACS alerts: invalid JSON');
+    return null;
+  }
+}
+
 export async function handleLiveHazardsProxy(params: {
   ip: string;
   body?: unknown;
@@ -119,131 +287,13 @@ export async function handleLiveHazardsProxy(params: {
     doFetch(gdacsUrl, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
   ]);
 
-  let rain: LiveRainPoint[] | null = null;
-  if (wxRes.status === 'fulfilled') {
-    if (wxRes.value.ok) {
-      try {
-        const raw = (await wxRes.value.json()) as unknown;
-        const arr = Array.isArray(raw) ? raw : [raw];
-        rain = points.map((pt, idx) => {
-          const entry = arr[idx] as
-            { current?: { precipitation?: number; rain?: number } } | undefined;
-          const mm = Number(
-            (entry?.current?.rain ?? entry?.current?.precipitation ?? 0).toFixed(2)
-          );
-          return { ...pt, mmPerHour: mm };
-        });
-      } catch {
-        errors.push('Open-Meteo rainfall: invalid JSON');
-      }
-    } else {
-      errors.push(`Open-Meteo rainfall: HTTP ${wxRes.value.status}`);
-    }
-  } else {
-    errors.push('Open-Meteo rainfall: unreachable');
-  }
+  const [rain, dischargeM3s, gdacs] = await Promise.all([
+    parseRainResult(wxRes, points, errors),
+    parseDischargeResult(flRes, errors),
+    parseGdacsResult(gdRes, windowStartMs, activeCutoffMs, centerLat, centerLng, errors),
+  ]);
 
-  let dischargeM3s: number | null = null;
-  if (flRes.status === 'fulfilled') {
-    if (flRes.value.ok) {
-      try {
-        const flData = (await flRes.value.json()) as {
-          daily?: { river_discharge?: Array<number | null> };
-        };
-        const vals = (flData.daily?.river_discharge ?? []).filter(
-          (v): v is number => typeof v === 'number' && Number.isFinite(v)
-        );
-        if (vals.length > 0) {
-          dischargeM3s = Number(Math.max(...vals).toFixed(2));
-        } else {
-          errors.push('GloFAS discharge: no daily readings');
-        }
-      } catch {
-        errors.push('GloFAS discharge: invalid JSON');
-      }
-    } else {
-      errors.push(`GloFAS discharge: HTTP ${flRes.value.status}`);
-    }
-  } else {
-    errors.push('GloFAS discharge: unreachable');
-  }
-
-  let gdacs: LiveGdacsAlert[] | null = null;
-  if (gdRes.status === 'fulfilled') {
-    if (gdRes.value.ok) {
-      try {
-        const gdData = (await gdRes.value.json()) as {
-          features?: Array<{
-            properties?: {
-              eventid?: number | string;
-              eventtype?: string;
-              name?: string;
-              alertlevel?: string;
-              country?: string;
-              fromdate?: string;
-              todate?: string;
-              url?: { report?: string };
-            };
-            geometry?: { coordinates?: [number, number] };
-          }>;
-        };
-        gdacs = (gdData.features ?? [])
-          .map((f, idx) => {
-            const id = String(f.properties?.eventid ?? idx);
-            const type = f.properties?.eventtype ?? 'FL';
-            const rawFrom = (f.properties?.fromdate ?? f.properties?.todate ?? '').slice(0, 10);
-            const rawTo = (f.properties?.todate ?? f.properties?.fromdate ?? '').slice(0, 10);
-            const toMs = rawTo ? Date.parse(`${rawTo}T00:00:00Z`) : NaN;
-            if (!Number.isFinite(toMs) || toMs < windowStartMs) {
-              return null;
-            }
-            const status: 'Active' | 'Recent (ended)' =
-              toMs >= activeCutoffMs ? 'Active' : 'Recent (ended)';
-            return {
-              toMs,
-              alert: {
-                id,
-                name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
-                type,
-                alertLevel: f.properties?.alertlevel ?? 'Orange',
-                country: f.properties?.country ?? 'Unknown',
-                lng: f.geometry?.coordinates?.[0] ?? centerLng,
-                lat: f.geometry?.coordinates?.[1] ?? centerLat,
-                date: rawTo,
-                fromDate: rawFrom || rawTo,
-                toDate: rawTo,
-                status,
-                url:
-                  f.properties?.url?.report ??
-                  `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`,
-              },
-            };
-          })
-          .filter((item): item is NonNullable<typeof item> => item !== null)
-          .sort((a, b) => {
-            if (a.alert.status !== b.alert.status) return a.alert.status === 'Active' ? -1 : 1;
-            return b.toMs - a.toMs;
-          })
-          .slice(0, 10)
-          .map((item) => item.alert);
-      } catch {
-        errors.push('GDACS alerts: invalid JSON');
-      }
-    } else {
-      errors.push(`GDACS alerts: HTTP ${gdRes.value.status}`);
-    }
-  } else {
-    errors.push('GDACS alerts: unreachable');
-  }
-
-  const payload: LiveHazardsApiResponse = {
-    fetchedAt,
-    rain,
-    dischargeM3s,
-    gdacs,
-    errors,
-  };
-  return { status: 200, body: payload };
+  return { status: 200, body: { fetchedAt, rain, dischargeM3s, gdacs, errors } };
 }
 
 export { extractClientIp };

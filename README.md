@@ -1,25 +1,28 @@
 # ReliefSwarm
 
+[![CI](https://github.com/srivathsav-05/ReliefSwarm/actions/workflows/ci.yml/badge.svg)](https://github.com/srivathsav-05/ReliefSwarm/actions/workflows/ci.yml)
+
 Autonomous emergency response and supply chain coordination for floods. A network of specialised agents monitors weather and vehicle locations, tracks stock at Regional Suppliers, plans safe routes around flooded areas, and dispatches relief orders on its own. Every decision is explained, and risky ones go to a human.
 
 **Core idea:** when there is not enough for everyone, the system decides where supplies go first, finds a road that avoids the flood, and shows why.
 
 Scenarios & Modes (Event Picker):
+
 - **Scripted demo (Vijayawada)**: 12 relief sites, 6 trucks, 3 Regional Suppliers, replaying Open-Meteo rainfall from the 31 Aug to 2 Sep 2024 Budameru flood.
 - **Replay: Nellore Cyclone Michaung (Dec 3-6, 2023)**: real Census 2011 mandal populations (`Indukurpet 58,543`, `Kovur 76,598`, `Buchireddipalem 78,470`, `Kodavalur 48,820`, `Muthukur 58,003`), Open-Meteo 2023 hourly rainfall, Open-Meteo GloFAS river discharge (`5,357 m3/s` at Kovur), and OpenStreetMap Overpass hospital locations (fleet, supplier stock, and hospital staging populations are tagged `Simulated`; exposed population is tagged `estimate`). Zero live calls in Replay mode.
 - **Live: Current Hazards**: fetches live Open-Meteo current rainfall, GloFAS river discharge, and GDACS active flood/cyclone alerts with automatic cached fallback.
 
 ## How it maps to the problem statement
 
-| Requirement | Implementation |
-| --- | --- |
-| Continuously monitor weather | Weather & Hazard Agent replays real Open-Meteo hourly rainfall (archive, 31 Aug to 2 Sep 2024) at 6 sample points and maps mm/h to route risk. Live Open-Meteo rainfall in Online mode. `src/engine/weather.ts` |
-| Monitor vehicle locations | 6 trucks report simulated GPS every 30 sim seconds and move along real road geometry. GPS Dropout lowers data freshness and confidence. `src/engine/simulator.ts` |
-| Identify available supplies from regional suppliers | 3 Regional Suppliers with live stock and reservations, so two trucks never claim the same units. Hospital-first scarcity rule when stock is short. `src/engine/simulator.ts` |
-| Determine safe delivery routes around affected areas | Routes cached from openrouteservice, with flood-avoiding variants for 5 saved flood zones. Any route crossing an active flood is infeasible; routes within 300 m carry a risk penalty. Trucks already on the road are rerouted mid-trip. `src/engine/floodReroute.ts` |
-| Autonomously coordinate relief orders and deliveries | Hungarian matching assigns trucks to orders, then multi-stop rounds add stops while capacity and stock remain. Order lifecycle: created, reserved, picked up, partially delivered, delivered, blocked. `src/engine/hungarian.ts`, `src/engine/cost.ts` |
-| Collaborative network of specialised AI agents | Weather & Hazard, Supply & Triage, Route Safety (can veto) and Dispatcher agents negotiate in a visible feed. Gemini parses typed field reports, **Record Voice** (`MediaRecorder`, Telugu/Hindi/English -> `voice_intake`), and **Photo-to-Reroute** road flood images (`photo_hazard`), plus phrases explanations. |
-| Human oversight | Dispatches with confidence below 0.75, or routes near a hazard, go to the Human Commander queue (Approve, Reroute, Reject). Unanswered requests apply the safest option after 20 seconds. |
+| Requirement                                          | Implementation                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Continuously monitor weather                         | Weather & Hazard Agent replays real Open-Meteo hourly rainfall (archive, 31 Aug to 2 Sep 2024) at 6 sample points and maps mm/h to route risk. Live Open-Meteo rainfall in Online mode. `src/engine/weather.ts`                                                                                                      |
+| Monitor vehicle locations                            | 6 trucks report simulated GPS every 30 sim seconds and move along real road geometry. GPS Dropout lowers data freshness and confidence. `src/engine/simulator.ts`                                                                                                                                                    |
+| Identify available supplies from regional suppliers  | 3 Regional Suppliers with live stock and reservations, so two trucks never claim the same units. Hospital-first scarcity rule when stock is short. `src/engine/simulator.ts`                                                                                                                                         |
+| Determine safe delivery routes around affected areas | Routes cached from openrouteservice, with flood-avoiding variants for 5 saved flood zones. Any route crossing an active flood is infeasible; routes within 300 m carry a risk penalty. Trucks already on the road are rerouted mid-trip. `src/engine/floodReroute.ts`                                                |
+| Autonomously coordinate relief orders and deliveries | Hungarian matching assigns trucks to orders, then multi-stop rounds add stops while capacity and stock remain. Order lifecycle: created, reserved, picked up, partially delivered, delivered, blocked. `src/engine/hungarian.ts`, `src/engine/cost.ts`                                                               |
+| Collaborative network of specialised AI agents       | Weather & Hazard, Supply & Triage, Route Safety (can veto) and Dispatcher agents negotiate in a visible feed. Gemini parses typed field reports, **Record Voice** (`MediaRecorder`, Telugu/Hindi/English -> `voice_intake`), and **Photo-to-Reroute** road flood images (`photo_hazard`), plus phrases explanations. |
+| Human oversight                                      | Dispatches with confidence below 0.75, or routes near a hazard, go to the Human Commander queue (Approve, Reroute, Reject). Unanswered requests apply the safest option after 20 seconds.                                                                                                                            |
 
 ## Design principles
 
@@ -38,15 +41,15 @@ Scenarios & Modes (Event Picker):
 
 30 seeded variations on the same cached routes, each with a flood that hits a moving truck. Mean (min to max). Reproduce with **Run Benchmark** in the app or `npm test`.
 
-| Metric | Normal Dispatch | Greedy Priority | ReliefSwarm |
-| --- | --- | --- | --- |
+| Metric                           | Normal Dispatch      | Greedy Priority      | ReliefSwarm              |
+| -------------------------------- | -------------------- | -------------------- | ------------------------ |
 | Priority-weighted need delivered | 65.4% (49.0 to 73.0) | 62.5% (53.2 to 69.1) | **73.9%** (65.1 to 82.1) |
-| Requests fulfilled | **61.5%** (45 to 70) | 51.3% (40 to 60) | 54.0% (45 to 65) |
-| Average delivery time | 41.4 min | 38.4 min | **35.2 min** |
-| Minutes lost to floods | 31.8 | 151.2 | **5.6** |
-| Trucks caught in a flood | 1.8 | 8.4 | **0** |
-| Wasted trips | 1.8 | 8.4 | **0** |
-| Autonomous dispatches | n/a | n/a | 90.2% (64 to 100) |
+| Requests fulfilled               | **61.5%** (45 to 70) | 51.3% (40 to 60)     | 54.0% (45 to 65)         |
+| Average delivery time            | 41.4 min             | 38.4 min             | **35.2 min**             |
+| Minutes lost to floods           | 31.8                 | 151.2                | **5.6**                  |
+| Trucks caught in a flood         | 1.8                  | 8.4                  | **0**                    |
+| Wasted trips                     | 1.8                  | 8.4                  | **0**                    |
+| Autonomous dispatches            | n/a                  | n/a                  | 90.2% (64 to 100)        |
 
 ReliefSwarm fulfils fewer separate requests than Normal Dispatch on purpose: under scarcity it fills the most critical needs (hospitals, vulnerable shelters) instead of spreading stock thinly across every request.
 
@@ -64,6 +67,13 @@ npm run lint
 npm run format:check
 npm run build
 ```
+
+## Code quality
+
+- **ESLint** (`eslint.config.js`): enforces `max-lines` (400), `max-lines-per-function` (80), `complexity` (15), `@typescript-eslint/no-explicit-any`, `no-console` (warn/error only), `eqeqeq`, and `prefer-const`, plus `react-hooks` and `jsx-a11y`.
+- **Prettier**: checked in CI with `npm run format:check`.
+- **Tests**: 88 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
+- **CI**: `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` on every push and pull request.
 
 Optional keys for Online mode and re-fetching snapshots (copy `.env.example` to `.env`):
 

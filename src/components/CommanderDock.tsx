@@ -6,6 +6,85 @@ interface CommanderDockProps {
   onResolve: (requestId: string, action: CommanderResolution) => void;
 }
 
+function CommanderActions({
+  active,
+  onResolve,
+}: {
+  active: CommanderRequest;
+  onResolve: (requestId: string, action: CommanderResolution) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 pt-0.5">
+      <button
+        type="button"
+        onClick={() => onResolve(active.id, 'approve')}
+        aria-label={`Approve dispatch of ${active.truckName} to ${active.primaryOption.siteName}`}
+        className="flex-1 h-8 rounded bg-primary text-on-primary font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
+      >
+        <Check className="w-3.5 h-3.5" />
+        <span>Approve</span>
+      </button>
+
+      {active.rerouteOption && (
+        <button
+          type="button"
+          onClick={() => onResolve(active.id, 'reroute')}
+          aria-label={`Use detour route for ${active.truckName}`}
+          className="flex-1 h-8 rounded bg-success text-on-success font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
+        >
+          <GitBranch className="w-3.5 h-3.5" />
+          <span>Reroute</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onResolve(active.id, 'reject')}
+        aria-label={`Reject dispatch of ${active.truckName}`}
+        className="h-8 px-2.5 rounded bg-surface border border-outline-strong text-danger hover:bg-danger-container font-label text-label-sm inline-flex items-center justify-center gap-1"
+      >
+        <XCircle className="w-3.5 h-3.5" />
+        <span>Reject</span>
+      </button>
+    </div>
+  );
+}
+
+function CommanderDockHeader({
+  truckName,
+  remainingQueued,
+  secondsLeft,
+}: {
+  truckName: string;
+  remainingQueued: number;
+  secondsLeft: number;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-1.5 min-w-0">
+        <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
+        <h2 id="commander-dock-title" className="font-title text-title-sm text-on-surface truncate">
+          Human Commander: {truckName}
+        </h2>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        {remainingQueued > 0 && (
+          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
+            +{remainingQueued} queued
+          </span>
+        )}
+        <span
+          aria-hidden="true"
+          className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container"
+        >
+          <Clock className="w-3 h-3" />
+          <span>{secondsLeft}s</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 // Non-blocking queued Commander dock:
 // Shows ONE popup at a time (head of queue), lists remaining count, never blocks the map,
 // and counts down 20 s real time for the visible request.
@@ -23,33 +102,12 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       role="region"
       aria-labelledby="commander-dock-title"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
-          <h2
-            id="commander-dock-title"
-            className="font-title text-title-sm text-on-surface truncate"
-          >
-            Human Commander: {active.truckName}
-          </h2>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {remainingQueued > 0 && (
-            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
-              +{remainingQueued} queued
-            </span>
-          )}
-          <span
-            aria-hidden="true"
-            className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container"
-          >
-            <Clock className="w-3 h-3" />
-            <span>{secondsLeft}s</span>
-          </span>
-        </div>
-      </div>
+      <CommanderDockHeader
+        truckName={active.truckName}
+        remainingQueued={remainingQueued}
+        secondsLeft={secondsLeft}
+      />
 
-      {/* 20s countdown bar */}
       <div
         className="h-1 w-full rounded-full bg-surface overflow-hidden"
         role="progressbar"
@@ -66,7 +124,6 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       </div>
 
       <div className="text-body-sm text-warning font-medium">{active.reason}</div>
-
       <div className="rounded-sm bg-surface border border-outline p-2 space-y-1 text-xs">
         <div className="flex items-center justify-between">
           <span className="font-medium text-on-surface">
@@ -87,43 +144,8 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
           </div>
         )}
       </div>
-
       <p className="text-[11px] text-on-surface-muted">{active.advisoryText}</p>
-
-      <div className="flex items-center gap-1.5 pt-0.5">
-        <button
-          type="button"
-          onClick={() => onResolve(active.id, 'approve')}
-          aria-label={`Approve dispatch of ${active.truckName} to ${active.primaryOption.siteName}`}
-          className="flex-1 h-8 rounded bg-primary text-on-primary font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
-        >
-          <Check className="w-3.5 h-3.5" />
-          <span>Approve</span>
-        </button>
-
-        {active.rerouteOption && (
-          <button
-            type="button"
-            onClick={() => onResolve(active.id, 'reroute')}
-            aria-label={`Use detour route for ${active.truckName}`}
-            className="flex-1 h-8 rounded bg-success text-on-success font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
-          >
-            <GitBranch className="w-3.5 h-3.5" />
-            <span>Reroute</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => onResolve(active.id, 'reject')}
-          aria-label={`Reject dispatch of ${active.truckName}`}
-          className="h-8 px-2.5 rounded bg-surface border border-outline-strong text-danger hover:bg-danger-container font-label text-label-sm inline-flex items-center justify-center gap-1"
-        >
-          <XCircle className="w-3.5 h-3.5" />
-          <span>Reject</span>
-        </button>
-      </div>
-
+      <CommanderActions active={active} onResolve={onResolve} />
       <div className="text-[10px] font-mono text-on-surface-muted">
         Auto-applies safest option ({active.safestAction}) on 20 s timeout. Other trucks continue
         moving.

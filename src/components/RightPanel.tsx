@@ -46,38 +46,99 @@ interface RightPanelProps {
   onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
 }
 
-export function RightPanel({
-  state,
-  onlineMode,
-  liveWeatherEnabled,
-  onToggleLiveWeather,
-  onSubmitNeed,
-  lastIntakeNotice,
-  benchmarkReport,
-  benchmarkRunning,
-  benchmarkProgress,
-  onRunBenchmark,
-  activeTab,
-  onTabChange,
-  autoPlayStage,
-  dataSources,
-  dischargeTimeline,
-  onSubmitVoiceAudio,
-  onSubmitFloodPhoto,
-  liveStatusText,
-  liveFeed,
-  liveRefreshing = false,
-  onRefreshLive,
-  selectedGdacsId = null,
-  onSelectGdacsEvent,
-}: RightPanelProps) {
+function RightPanelBody(props: RightPanelProps) {
+  const {
+    state,
+    onlineMode,
+    onSubmitNeed,
+    lastIntakeNotice,
+    benchmarkReport,
+    benchmarkRunning,
+    benchmarkProgress,
+    onRunBenchmark,
+    activeTab,
+    onTabChange,
+    dataSources,
+    dischargeTimeline,
+    onSubmitVoiceAudio,
+    onSubmitFloodPhoto,
+    liveStatusText,
+    liveFeed,
+    liveRefreshing = false,
+    onRefreshLive,
+    selectedGdacsId = null,
+    onSelectGdacsEvent,
+  } = props;
+  return (
+    <div
+      id="panel-tabpanel"
+      role="tabpanel"
+      aria-labelledby={`panel-tab-${activeTab}`}
+      tabIndex={0}
+      className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2"
+    >
+      {activeTab === 'overview' && (
+        <>
+          {liveFeed && onRefreshLive && (
+            <LiveHazardsCard
+              feed={liveFeed}
+              refreshing={liveRefreshing}
+              onRefresh={onRefreshLive}
+              selectedEventId={selectedGdacsId}
+              onSelectEvent={onSelectGdacsEvent}
+            />
+          )}
+          <ReportNeedForm
+            onlineMode={onlineMode}
+            lastIntakeNotice={lastIntakeNotice}
+            liveStatusText={liveStatusText}
+            onSubmitNeed={onSubmitNeed}
+            onSubmitVoiceAudio={onSubmitVoiceAudio}
+            onSubmitFloodPhoto={onSubmitFloodPhoto}
+          />
+          <DecisionCard decisions={state.decisions} />
+          <AgentFeed feed={state.feed} />
+          <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
+        </>
+      )}
+      {activeTab === 'orders' && <OrdersTab orders={state.orders} />}
+      {activeTab === 'suppliers' && <SuppliersTab suppliers={state.suppliers} />}
+      {activeTab === 'benchmark' && (
+        <BenchmarkTab
+          benchmarkReport={benchmarkReport}
+          benchmarkRunning={benchmarkRunning}
+          benchmarkProgress={benchmarkProgress}
+          onRunBenchmark={onRunBenchmark}
+        />
+      )}
+      {activeTab === 'data' && (
+        <DataTab
+          sites={state.sites}
+          weatherSourceLabel={state.weatherSourceLabel}
+          dataSources={dataSources}
+          dischargeTimeline={dischargeTimeline}
+        />
+      )}
+    </div>
+  );
+}
+
+export function RightPanel(props: RightPanelProps) {
+  const {
+    state,
+    onlineMode,
+    liveWeatherEnabled,
+    onToggleLiveWeather,
+    activeTab,
+    onTabChange,
+    autoPlayStage,
+  } = props;
   const activeTrucks = state.trucks.filter((t) => t.status !== 'idle').length;
   const deliveredOrders = state.orders.filter((o) => o.status === 'delivered').length;
   const autonomyText =
     state.totalDispatches > 0
       ? `${Math.round((state.autonomousDispatches / state.totalDispatches) * 100)}% (${state.autonomousDispatches}/${state.totalDispatches})`
       : '--';
-
   const peakRain = state.weatherReadings.reduce(
     (max, r) => (r.precipitationMm > max ? r.precipitationMm : max),
     0
@@ -97,7 +158,6 @@ export function RightPanel({
         totalOrders={state.orders.length}
         autonomyText={autonomyText}
       />
-
       {autoPlayStage && (
         <div
           role="status"
@@ -106,7 +166,6 @@ export function RightPanel({
           {autoPlayStage}
         </div>
       )}
-
       <WeatherBar
         onlineMode={onlineMode}
         liveWeatherEnabled={liveWeatherEnabled}
@@ -114,65 +173,13 @@ export function RightPanel({
         peakRain={peakRain}
         onToggleLiveWeather={onToggleLiveWeather}
       />
-
       <PanelTabs
         activeTab={activeTab}
         ordersCount={state.orders.length}
         suppliersCount={state.suppliers.length}
         onTabChange={onTabChange}
       />
-
-      <div
-        id="panel-tabpanel"
-        role="tabpanel"
-        aria-labelledby={`panel-tab-${activeTab}`}
-        tabIndex={0}
-        className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2"
-      >
-        {activeTab === 'overview' && (
-          <>
-            {liveFeed && onRefreshLive && (
-              <LiveHazardsCard
-                feed={liveFeed}
-                refreshing={liveRefreshing}
-                onRefresh={onRefreshLive}
-                selectedEventId={selectedGdacsId}
-                onSelectEvent={onSelectGdacsEvent}
-              />
-            )}
-            <ReportNeedForm
-              onlineMode={onlineMode}
-              lastIntakeNotice={lastIntakeNotice}
-              liveStatusText={liveStatusText}
-              onSubmitNeed={onSubmitNeed}
-              onSubmitVoiceAudio={onSubmitVoiceAudio}
-              onSubmitFloodPhoto={onSubmitFloodPhoto}
-            />
-            <DecisionCard decisions={state.decisions} />
-            <AgentFeed feed={state.feed} />
-            <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
-          </>
-        )}
-
-        {activeTab === 'orders' && <OrdersTab orders={state.orders} />}
-        {activeTab === 'suppliers' && <SuppliersTab suppliers={state.suppliers} />}
-        {activeTab === 'benchmark' && (
-          <BenchmarkTab
-            benchmarkReport={benchmarkReport}
-            benchmarkRunning={benchmarkRunning}
-            benchmarkProgress={benchmarkProgress}
-            onRunBenchmark={onRunBenchmark}
-          />
-        )}
-        {activeTab === 'data' && (
-          <DataTab
-            sites={state.sites}
-            weatherSourceLabel={state.weatherSourceLabel}
-            dataSources={dataSources}
-            dischargeTimeline={dischargeTimeline}
-          />
-        )}
-      </div>
+      <RightPanelBody {...props} />
     </aside>
   );
 }
