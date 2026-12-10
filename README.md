@@ -4,7 +4,10 @@ Autonomous emergency response and supply chain coordination for floods. A networ
 
 **Core idea:** when there is not enough for everyone, the system decides where supplies go first, finds a road that avoids the flood, and shows why.
 
-Scenario: Vijayawada, Andhra Pradesh, replaying real rainfall from the 31 Aug to 2 Sep 2024 Budameru flood.
+Scenarios & Modes (Event Picker):
+- **Scripted demo (Vijayawada)**: 12 relief sites, 6 trucks, 3 Regional Suppliers, replaying Open-Meteo rainfall from the 31 Aug to 2 Sep 2024 Budameru flood.
+- **Replay: Nellore Cyclone Michaung (Dec 3-6, 2023)**: real Census 2011 mandal populations (`Indukurpet 58,543`, `Kovur 76,598`, `Buchireddipalem 78,470`, `Kodavalur 48,820`, `Muthukur 58,003`), Open-Meteo 2023 hourly rainfall, Open-Meteo GloFAS river discharge (`5,357 m3/s` at Kovur), and OpenStreetMap Overpass hospital locations (fleet, supplier stock, and hospital staging populations are tagged `Simulated`; exposed population is tagged `estimate`). Zero live calls in Replay mode.
+- **Live: Current Hazards**: fetches live Open-Meteo current rainfall, GloFAS river discharge, and GDACS active flood/cyclone alerts with automatic cached fallback.
 
 ## How it maps to the problem statement
 
@@ -15,7 +18,7 @@ Scenario: Vijayawada, Andhra Pradesh, replaying real rainfall from the 31 Aug to
 | Identify available supplies from regional suppliers | 3 Regional Suppliers with live stock and reservations, so two trucks never claim the same units. Hospital-first scarcity rule when stock is short. `src/engine/simulator.ts` |
 | Determine safe delivery routes around affected areas | Routes cached from openrouteservice, with flood-avoiding variants for 5 saved flood zones. Any route crossing an active flood is infeasible; routes within 300 m carry a risk penalty. Trucks already on the road are rerouted mid-trip. `src/engine/floodReroute.ts` |
 | Autonomously coordinate relief orders and deliveries | Hungarian matching assigns trucks to orders, then multi-stop rounds add stops while capacity and stock remain. Order lifecycle: created, reserved, picked up, partially delivered, delivered, blocked. `src/engine/hungarian.ts`, `src/engine/cost.ts` |
-| Collaborative network of specialised AI agents | Weather & Hazard, Supply & Triage, Route Safety (can veto) and Dispatcher agents negotiate in a visible feed. Gemini turns free-text field reports into orders and phrases explanations. |
+| Collaborative network of specialised AI agents | Weather & Hazard, Supply & Triage, Route Safety (can veto) and Dispatcher agents negotiate in a visible feed. Gemini parses typed field reports, **Record Voice** (`MediaRecorder`, Telugu/Hindi/English -> `voice_intake`), and **Photo-to-Reroute** road flood images (`photo_hazard`), plus phrases explanations. |
 | Human oversight | Dispatches with confidence below 0.75, or routes near a hazard, go to the Human Commander queue (Approve, Reroute, Reject). Unanswered requests apply the safest option after 20 seconds. |
 
 ## Design principles
@@ -54,7 +57,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 70 tests: engine, benchmark, API security, accessibility
+npm test             # 76 tests across 8 files: engine, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run build
@@ -67,7 +70,7 @@ ORS_API_KEY=      # openrouteservice, used by npm run prefetch and the /api/ors 
 GEMINI_API_KEY=   # Google Gemini, used by the /api/gemini proxy
 ```
 
-`npm run prefetch` rebuilds `public/cache/routes.json` (with flood variants), the rainfall snapshot and the cached AI responses.
+`npm run prefetch` rebuilds `public/cache/routes.json` (with flood variants), the rainfall snapshot and the cached AI responses. `npm run build-scenario -- --district nellore --event nellore-2023-michaung` rebuilds the offline Nellore Cyclone Michaung replay pack in `public/cache/scenarios/`.
 
 ## Deployment
 
@@ -76,7 +79,7 @@ Vercel: the static build plus two serverless functions in `api/`. Set `ORS_API_K
 ## Security
 
 - API keys stay server-side; the Gemini key is sent in a request header, never in a URL.
-- The `/api` proxy validates every request: JSON body under 64 KB, coordinates only inside the Vijayawada operating area, at most 5 waypoints, small avoid polygons, an allow-list of AI tasks, prompts under 500 characters.
+- The `/api` proxy validates every request: JSON body under 64 KB for text tasks (bounded 1.5 MB media payload only for `photo_hazard` and `voice_intake`), coordinates only inside the Vijayawada operating area, at most 5 waypoints, small avoid polygons, an allow-list of AI tasks (`parse_order`, `decision_why`, `advisory`, `photo_hazard`, `voice_intake`), prompts under 500 characters.
 - Rate limits: ORS 20/min and 300/day, Gemini 10/min and 200/day, 5/min per IP. Over the limit the app falls back to cached data.
 - Field text is passed to the model as untrusted data, and model output is schema-validated before the engine uses it.
 - Upstream error text is never echoed to clients. Responses are `no-store`.
@@ -98,19 +101,22 @@ Vercel: the static build plus two serverless functions in `api/`. Set `ORS_API_K
 ```
 api/                 Vercel functions (ORS and Gemini proxies)
 lib/proxy/           Request validation, rate limiting, shared handler
-scripts/prefetch.ts  Builds offline snapshots of routes, rainfall and AI responses
-src/engine/          Simulator, agents, cost model, Hungarian matcher, routing, weather, benchmark
-src/components/      Top bar, map, operations panel, Commander dock
-src/workers/         Benchmark Web Worker (keeps the UI responsive)
-src/config/          Weights and demand planning assumptions
-src/data/            Vijayawada scenario, flood shapes, demo flood
-public/cache/        Committed offline snapshots
+scripts/prefetch.ts       Builds offline snapshots of Vijayawada routes, rainfall and AI responses
+scripts/buildScenario.ts  Builds offline Nellore replay scenario (Census 2011 + Open-Meteo + GloFAS + OSM)
+src/engine/               Simulator, agents, cost model, Hungarian matcher, routing, weather, liveHazards, benchmark
+src/components/           Top bar, map, operations panel (with Data tab, Photo & Voice), Event Picker, Commander dock
+src/workers/              Benchmark Web Worker (keeps the UI responsive)
+src/config/               Weights and demand/exposure planning assumptions
+src/data/                 Vijayawada scenario, Census 2011 Nellore mandals, flood shapes, demo flood
+public/cache/             Committed offline snapshots (`routes.json`, `scenarios/nellore-2023-michaung.json`)
 ```
 
 ## Data sources
 
-- Road routes: openrouteservice (snapshot in `public/cache/routes.json`).
-- Rainfall: Open-Meteo Historical Weather API, 31 Aug to 2 Sep 2024.
+- Road routes: openrouteservice (snapshots in `public/cache/routes.json` and `public/cache/scenarios/nellore-2023-michaung.json`).
+- Rainfall & River Discharge: Open-Meteo Historical Weather Archive (31 Aug - 2 Sep 2024 Vijayawada; 3-6 Dec 2023 Nellore Cyclone Michaung), Open-Meteo Flood API (GloFAS), and GDACS alerts in Live mode.
+- Population (Nellore Replay): Official Census of India 2011 District Census Handbook mandal totals (`Census 2011`).
+- Hospital locations (Nellore Replay): OpenStreetMap Overpass API.
 - Map tiles: OpenStreetMap contributors (need a network connection).
-- Trucks, truck locations, supplier stock, sites and requests: simulated scenario data.
-- Per-person needs (water 3 L per person per day and others): planning assumptions, documented in `src/config/demand.ts`.
+- Trucks, truck locations, supplier stock, hospital staging populations (`1,200`), and Vijayawada scripted sites/requests: tagged `Simulated`.
+- Exposed population (`estimate`) and per-person needs (water 3 L per person per day and others): planning assumptions, documented in `src/config/demand.ts`.

@@ -251,7 +251,7 @@ async function main() {
       lat: h.lat,
       lng: h.lon,
       population: 1200,
-      populationSource: 'OSM hospital capacity estimate',
+      populationSource: 'Simulated',
       exposedPopulation: 480,
       exposedShare: 0.4,
       severity: 1.5,

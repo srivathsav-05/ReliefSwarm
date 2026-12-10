@@ -24,6 +24,9 @@ describe('Phase 4 Real Data Layer & Nellore Replay', () => {
     expect(kovur?.population).toBe(76598);
     expect(kovur?.populationSource).toBe('Census 2011');
 
+    const hospital = scenario.sites.find((s) => s.tier === 'Hospital');
+    expect(hospital?.populationSource).toBe('Simulated');
+
     expect(scenario.dischargeTimeline.length).toBeGreaterThan(0);
     expect(scenario.dataSources.some((d) => d.tag === 'real' && d.year === '2011')).toBe(true);
     expect(scenario.dataSources.some((d) => d.tag === 'estimate')).toBe(true);

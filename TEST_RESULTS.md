@@ -1,6 +1,6 @@
 # ReliefSwarm Verification & Test Results
 
-> **Current status (submission build):** `npm test` runs **70 tests in 6 files, all passing**, with about 73% line coverage (`npm run test:coverage`). New since the summary below: API security tests (`lib/proxy/__tests__/handlers.test.ts`), engine unit tests (`src/engine/__tests__/units.test.ts`) and automated axe-core accessibility tests (`src/components/__tests__/accessibility.test.tsx`). The detailed results below are from the Phase 3 fix pass.
+> **Current status (submission build):** `npm test` runs **76 tests in 8 files, all passing**, including API security tests (`lib/proxy/__tests__/handlers.test.ts`, 20/20), unit calculations (`src/engine/__tests__/units.test.ts`, 17/17), automated axe-core accessibility tests (`src/components/__tests__/accessibility.test.tsx`, 12/12), Phase 1-3 engine & benchmark tests (`cost.test.ts` 7/7, `phase2.test.ts` 11/11, `phase3.test.ts` 3/3), Phase 4 Nellore replay (`phase4.test.ts` 4/4), and Phase 5-6 multimodal fallback (`phase5_6.test.ts` 2/2). The detailed tables below are from the Phase 3 fix pass benchmark & 2-hour verification.
 
 Verified cleanly on commit `main` after the Phase 3 fix pass (real telemetry freshness, GPS dropout chaos injection, conditional flood-hit benchmark metrics, Web Worker scoreboard).
 
