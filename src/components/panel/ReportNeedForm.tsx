@@ -24,14 +24,16 @@ export function ReportNeedForm({
   const [needText, setNeedText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  const recordingStartedAtRef = useRef<number>(0);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleToggleRecordVoice = async () => {
-    if (!onSubmitVoiceAudio) return;
+    if (!onSubmitVoiceAudio || transcribing) return;
     if (recording && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop();
       setRecording(false);
@@ -54,23 +56,39 @@ export function ReportNeedForm({
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       audioChunksRef.current = [];
+      recordingStartedAtRef.current = Date.now();
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        const elapsedMs = Date.now() - recordingStartedAtRef.current;
         const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (elapsedMs < 1000 || blob.size === 0) {
+          setLocalNotice('Recording too short');
+          return;
+        }
+        setTranscribing(true);
         const reader = new FileReader();
         reader.onloadend = () => {
           const res = typeof reader.result === 'string' ? reader.result : '';
           const b64 = res.includes(',') ? res.split(',')[1] : '';
-          void Promise.resolve(onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm')).then(
-            (outcome) => {
+          if (!b64) {
+            setTranscribing(false);
+            setLocalNotice('Recording too short');
+            return;
+          }
+          void Promise.resolve(onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm'))
+            .then((outcome) => {
               if (outcome && !outcome.ok && outcome.transcript) {
                 setNeedText(outcome.transcript);
               }
-            }
-          );
+            })
+            .finally(() => setTranscribing(false));
+        };
+        reader.onerror = () => {
+          setTranscribing(false);
+          setLocalNotice('Could not read recorded audio');
         };
         reader.readAsDataURL(blob);
       };
@@ -155,20 +173,25 @@ export function ReportNeedForm({
         {onSubmitVoiceAudio && (
           <button
             type="button"
+            disabled={transcribing}
             onClick={() => void handleToggleRecordVoice()}
             aria-pressed={recording}
             aria-label={
-              recording ? 'Stop voice recording' : 'Record Voice (Telugu, Hindi, English)'
+              transcribing
+                ? 'Transcribing voice request'
+                : recording
+                  ? 'Stop voice recording'
+                  : 'Record Voice (Telugu, Hindi, English)'
             }
             title="Record Voice (Telugu / Hindi / English)"
-            className={`h-8 px-2 rounded-sm border font-label text-label-sm inline-flex items-center gap-1 ${
+            className={`h-8 px-2 rounded-sm border font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45 ${
               recording
                 ? 'bg-danger-container border-danger text-on-danger-container'
                 : 'bg-surface-panel border-outline-strong text-on-surface-muted hover:text-on-surface'
             }`}
           >
             {recording ? <Square className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
-            <span>{recording ? 'Stop' : 'Record Voice'}</span>
+            <span>{transcribing ? 'Transcribing...' : recording ? 'Stop' : 'Record Voice'}</span>
           </button>
         )}
         {onSubmitFloodPhoto && (
