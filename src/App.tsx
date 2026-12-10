@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CommanderDock } from './components/CommanderDock';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EventPickerModal, type ScenarioChoiceId } from './components/EventPickerModal';
@@ -6,16 +6,13 @@ import { FooterBar } from './components/FooterBar';
 import { MapView } from './components/MapView';
 import { RightPanel, type PanelTab } from './components/RightPanel';
 import { TopBar } from './components/TopBar';
-import { DEMO_FLOOD_SHAPE_ID, shouldTriggerDemoFlood } from './data/demoFlood';
 import { SAVED_FLOOD_SHAPES } from './data/floodShapes';
-import { runHeadlessBenchmark, type BenchmarkReport } from './engine/benchmark';
 import { resolveOnlineFloodReroute } from './engine/floodReroute';
 import {
   analyzeFloodPhotoInput,
   parseReliefNeedInput,
   parseVoiceOrderInput,
 } from './engine/geminiClient';
-import { fetchLiveHazardsFeed } from './engine/liveHazards';
 import {
   addAdHocOrder,
   applyInjectedFlood,
@@ -26,7 +23,9 @@ import {
   tickCommanderQueue,
   triggerGpsDropout,
 } from './engine/simulator';
-import { fetchLiveWeatherReadings } from './engine/weather';
+import { useAutoPlay } from './hooks/useAutoPlay';
+import { useBenchmarkWorker } from './hooks/useBenchmarkWorker';
+import { useLiveHazards } from './hooks/useLiveHazards';
 import type {
   ActiveFlood,
   CommanderResolution,
@@ -36,7 +35,6 @@ import type {
   RouteSnapshot,
   ScenarioPack,
   SimulationState,
-  WeatherHazardReading,
   WeatherSnapshot,
 } from './types/domain';
 
@@ -56,23 +54,13 @@ export function App() {
   const [lastIntakeNotice, setLastIntakeNotice] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<PanelTab>('overview');
-  const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkReport | null>(null);
-  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
-  const [benchmarkProgress, setBenchmarkProgress] = useState<{
-    completed: number;
-    total: number;
-  } | null>(null);
-  const [autoPlayActive, setAutoPlayActive] = useState(false);
-  const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
   const [scenarioChoice, setScenarioChoice] = useState<ScenarioChoiceId>('vijayawada-scripted');
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
   const [eventPickerOpen, setEventPickerOpen] = useState(true);
   const [loadingReplay, setLoadingReplay] = useState(false);
-  const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
   // Screen-reader announcements for events that need attention (not every feed line).
   const [srAlert, setSrAlert] = useState('');
   const [srStatus, setSrStatus] = useState('');
-  const workerRef = useRef<Worker | null>(null);
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
@@ -81,9 +69,35 @@ export function App() {
   const activeScenarioRef = useRef<ScenarioPack | null>(null);
   activeScenarioRef.current = activeScenario;
   const geminiCacheRef = useRef<GeminiCacheSnapshot | null>(null);
-  const liveWeatherRef = useRef<WeatherHazardReading[] | null>(null);
-  const autoPlayRef = useRef(false);
-  autoPlayRef.current = autoPlayActive;
+
+  const {
+    benchmarkReport,
+    setBenchmarkReport,
+    benchmarkRunning,
+    benchmarkProgress,
+    executeBenchmark,
+  } = useBenchmarkWorker({
+    snapshotRef,
+    weatherRef,
+    activeScenarioRef,
+    setActiveTab,
+  });
+
+  const { liveWeatherRef, liveStatusText, setLiveStatusText, loadLiveAndhraFeed } =
+    useLiveHazards({
+      onlineMode,
+      liveWeatherEnabled,
+      weatherRef,
+    });
+
+  const {
+    autoPlayActive,
+    setAutoPlayActive,
+    autoPlayStage,
+    setAutoPlayStage,
+    stopAutoPlay,
+    advanceAutoPlayOnTick,
+  } = useAutoPlay();
 
   useEffect(() => {
     let active = true;
@@ -133,103 +147,6 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!onlineMode || !liveWeatherEnabled) {
-      liveWeatherRef.current = null;
-      return;
-    }
-    const points = weatherRef.current?.points.map((p) => ({
-      id: p.id,
-      name: p.name,
-      lat: p.lat,
-      lng: p.lng,
-    }));
-    if (!points || points.length === 0) return;
-
-    fetchLiveWeatherReadings(points)
-      .then((readings) => {
-        liveWeatherRef.current = readings;
-      })
-      .catch(() => {
-        liveWeatherRef.current = null;
-      });
-  }, [onlineMode, liveWeatherEnabled]);
-
-  const executeBenchmark = useCallback(() => {
-    if (!snapshotRef.current || benchmarkRunning) return;
-    setBenchmarkRunning(true);
-    setBenchmarkProgress({ completed: 0, total: 30 });
-    setActiveTab('benchmark');
-
-    if (typeof Worker !== 'undefined') {
-      workerRef.current?.terminate();
-      const worker = new Worker(
-        new URL('./workers/benchmark.worker.ts', import.meta.url),
-        { type: 'module' }
-      );
-      workerRef.current = worker;
-      worker.onmessage = (
-        event: MessageEvent<
-          | { type: 'progress'; completed: number; total: number }
-          | { type: 'done'; report: BenchmarkReport }
-        >
-      ) => {
-        if (event.data.type === 'progress') {
-          setBenchmarkProgress({ completed: event.data.completed, total: event.data.total });
-        } else if (event.data.type === 'done') {
-          setBenchmarkReport(event.data.report);
-          setBenchmarkRunning(false);
-          setBenchmarkProgress(null);
-          worker.terminate();
-          if (workerRef.current === worker) workerRef.current = null;
-        }
-      };
-      worker.onerror = () => {
-        worker.terminate();
-        if (workerRef.current === worker) workerRef.current = null;
-        const report = runHeadlessBenchmark(
-          snapshotRef.current!,
-          weatherRef.current,
-          30,
-          undefined,
-          activeScenarioRef.current ?? undefined
-        );
-        setBenchmarkReport(report);
-        setBenchmarkRunning(false);
-        setBenchmarkProgress(null);
-      };
-      worker.postMessage({
-        snapshot: snapshotRef.current,
-        weather: weatherRef.current,
-        runCount: 30,
-        scenario: activeScenarioRef.current ?? undefined,
-      });
-      return;
-    }
-
-    window.setTimeout(() => {
-      try {
-        const report = runHeadlessBenchmark(
-          snapshotRef.current!,
-          weatherRef.current,
-          30,
-          undefined,
-          activeScenarioRef.current ?? undefined
-        );
-        setBenchmarkReport(report);
-      } finally {
-        setBenchmarkRunning(false);
-        setBenchmarkProgress(null);
-      }
-    }, 20);
-  }, [benchmarkRunning]);
-
-  useEffect(() => {
-    return () => {
-      workerRef.current?.terminate();
-    };
-  }, []);
-
   // Main simulation tick + real-time 20 s Commander queue countdown + Auto-Play orchestration
   useEffect(() => {
     if (routesStatus !== 'ready') return;
@@ -253,50 +170,16 @@ export function App() {
             activeScenarioRef.current?.requests
           );
 
-          // Conditional Auto-Play demo flood trigger: works at ANY sim speed (1x..10x)
-          if (autoPlayRef.current && shouldTriggerDemoFlood(next)) {
-            const shape = SAVED_FLOOD_SHAPES.find((s) => s.id === DEMO_FLOOD_SHAPE_ID);
-            if (shape) {
-              next = applyInjectedFlood(
-                next,
-                {
-                  id: `fl_demo_${shape.id}_${Math.round(next.simTimeSec)}`,
-                  name: shape.name,
-                  source: 'saved',
-                  shapeId: shape.id,
-                  polygon: shape.polygon,
-                  createdAtSimSec: next.simTimeSec,
-                },
-                snapshotRef.current,
-                undefined,
-                geminiCacheRef.current
-              );
-              setAutoPlayStage(
-                `Auto-Play: ${shape.name} hit Truck 2 -> Rerouted -> Finishing deliveries & benchmark`
-              );
-            }
-          }
-
-          // Auto-Play completion check after demo flood has triggered & deliveries progressed
-          if (
-            autoPlayRef.current &&
-            next.activeFloods.some((f) => f.shapeId === DEMO_FLOOD_SHAPE_ID) &&
-            next.simTimeSec >= 900
-          ) {
-            autoPlayRef.current = false;
-            setAutoPlayActive(false);
-            setAutoPlayStage('Auto-Play complete: 30-run Benchmark ready');
-            window.setTimeout(() => {
-              executeBenchmark();
-            }, 50);
-          }
+          next = advanceAutoPlayOnTick(next, snapshotRef.current, geminiCacheRef.current, () => {
+            executeBenchmark();
+          });
         }
         return next;
       });
     }, TICK_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [routesStatus, onlineMode, liveWeatherEnabled, executeBenchmark]);
+  }, [routesStatus, onlineMode, liveWeatherEnabled, executeBenchmark, advanceAutoPlayOnTick]);
 
   const handleStartPause = () => {
     if (routesStatus !== 'ready') return;
@@ -307,8 +190,7 @@ export function App() {
   };
 
   const handleSelectScenario = async (choice: ScenarioChoiceId) => {
-    setAutoPlayActive(false);
-    setAutoPlayStage(null);
+    stopAutoPlay();
     setBenchmarkReport(null);
     setLastIntakeNotice(null);
 
@@ -336,17 +218,11 @@ export function App() {
         }));
         setLoadingReplay(true);
         try {
-          const live = await fetchLiveHazardsFeed({
-            points: pts.length > 0 ? pts : [{ id: 'vja', name: 'Vijayawada', lat: 16.5062, lng: 80.648 }],
-            centerLat: 16.5062,
-            centerLng: 80.648,
-          });
+          const live = await loadLiveAndhraFeed(pts);
           if (live.weatherReadings.length > 0) {
-            liveWeatherRef.current = live.weatherReadings;
             fresh.weatherReadings = live.weatherReadings;
           }
           fresh.weatherSourceLabel = `Live: Open-Meteo + GloFAS (${live.riverDischargeM3s} m3/s) + GDACS (${live.gdacsEvents.length})`;
-          setLiveStatusText(live.summaryText);
         } finally {
           setLoadingReplay(false);
         }
@@ -382,8 +258,7 @@ export function App() {
   };
 
   const handleReset = () => {
-    setAutoPlayActive(false);
-    setAutoPlayStage(null);
+    stopAutoPlay();
     setSimState(createInitialSimulationState(activeScenarioRef.current ?? undefined));
     setLastIntakeNotice(null);
   };
@@ -391,8 +266,7 @@ export function App() {
   const handleToggleAutoPlay = () => {
     if (routesStatus !== 'ready') return;
     if (autoPlayActive) {
-      setAutoPlayActive(false);
-      setAutoPlayStage(null);
+      stopAutoPlay();
       return;
     }
     const fresh = createInitialSimulationState(activeScenarioRef.current ?? undefined);

@@ -1,0 +1,186 @@
+import { Camera, Mic, Send, Square } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+
+interface ReportNeedFormProps {
+  onlineMode: boolean;
+  lastIntakeNotice: string | null;
+  liveStatusText?: string | null;
+  onSubmitNeed: (text: string) => Promise<void>;
+  onSubmitVoiceAudio?: (base64Data: string, mimeType: string) => Promise<void>;
+  onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
+}
+
+export function ReportNeedForm({
+  onlineMode,
+  lastIntakeNotice,
+  liveStatusText,
+  onSubmitNeed,
+  onSubmitVoiceAudio,
+  onSubmitFloodPhoto,
+}: ReportNeedFormProps) {
+  const [needText, setNeedText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleToggleRecordVoice = async () => {
+    if (!onSubmitVoiceAudio) return;
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      await onSubmitVoiceAudio('', 'audio/webm');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          const b64 = res.includes(',') ? res.split(',')[1] : '';
+          void onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm');
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      await onSubmitVoiceAudio('', 'audio/webm');
+    }
+  };
+
+  const handlePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onSubmitFloodPhoto) return;
+    setPhotoBusy(true);
+    try {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        const b64 = res.includes(',') ? res.split(',')[1] : '';
+        void onSubmitFloodPhoto(b64, file.type || 'image/jpeg', file.name).finally(() =>
+          setPhotoBusy(false)
+        );
+      };
+      reader.readAsDataURL(file);
+    } catch {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleNeedSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = needText.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    try {
+      await onSubmitNeed(trimmed);
+      setNeedText('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
+      <div className="flex items-center justify-between">
+        <label
+          htmlFor="report-need-input"
+          className="font-label text-section-label uppercase text-on-surface-muted"
+        >
+          Report a need
+        </label>
+        <span className="font-mono text-[10px] text-on-surface-muted">
+          {onlineMode ? 'Gemini Flash' : 'Cached / Parser'}
+        </span>
+      </div>
+      <form onSubmit={handleNeedSubmit} className="flex gap-1.5">
+        <input
+          id="report-need-input"
+          type="text"
+          value={needText}
+          onChange={(e) => setNeedText(e.target.value)}
+          maxLength={500}
+          autoComplete="off"
+          aria-describedby="report-need-help"
+          placeholder="Singh Nagar shelter, 300 people, urgent water"
+          className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary"
+        />
+        <button
+          type="submit"
+          disabled={!needText.trim() || submitting}
+          aria-label={submitting ? 'Adding need' : 'Add need as a relief order'}
+          className="h-8 px-2.5 rounded-sm bg-primary text-on-primary font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45"
+        >
+          <Send className="w-3 h-3" />
+          <span>{submitting ? '...' : 'Add'}</span>
+        </button>
+        {onSubmitVoiceAudio && (
+          <button
+            type="button"
+            onClick={() => void handleToggleRecordVoice()}
+            aria-pressed={recording}
+            aria-label={recording ? 'Stop voice recording' : 'Record Voice (Telugu, Hindi, English)'}
+            title="Record Voice (Telugu / Hindi / English)"
+            className={`h-8 px-2 rounded-sm border font-label text-label-sm inline-flex items-center gap-1 ${
+              recording
+                ? 'bg-danger-container border-danger text-on-danger-container'
+                : 'bg-surface-panel border-outline-strong text-on-surface-muted hover:text-on-surface'
+            }`}
+          >
+            {recording ? <Square className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+            <span>{recording ? 'Stop' : 'Record Voice'}</span>
+          </button>
+        )}
+        {onSubmitFloodPhoto && (
+          <>
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label="Upload flooded road photo"
+              onChange={(e) => void handlePhotoChange(e)}
+            />
+            <button
+              type="button"
+              disabled={photoBusy}
+              onClick={() => photoInputRef.current?.click()}
+              title="Photo-to-Reroute (Gemini Vision)"
+              className="h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-on-surface-muted hover:text-on-surface font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45"
+            >
+              <Camera className="w-3 h-3" />
+              <span>{photoBusy ? '...' : 'Photo'}</span>
+            </button>
+          </>
+        )}
+      </form>
+      {liveStatusText && <div className="font-mono text-[10px] text-warning">{liveStatusText}</div>}
+      <p id="report-need-help" className="sr-only">
+        Describe the site, number of people, item and urgency. The engine computes the quantity.
+      </p>
+      <div role="status" className="font-mono text-[11px] text-primary">
+        {lastIntakeNotice ?? ''}
+      </div>
+    </section>
+  );
+}
