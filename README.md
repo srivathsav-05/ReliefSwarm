@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/srivathsav-05/ReliefSwarm/actions/workflows/ci.yml/badge.svg)](https://github.com/srivathsav-05/ReliefSwarm/actions/workflows/ci.yml)
 
+**Live Demo:** [https://reliefswarm-nine.vercel.app](https://reliefswarm-nine.vercel.app)
+
 Autonomous emergency response and supply chain coordination for floods. A network of specialised agents monitors weather and vehicle locations, tracks stock at Regional Suppliers, plans safe routes around flooded areas, and dispatches relief orders on its own. Every decision is explained, and risky ones go to a human.
 
 **Core idea:** when there is not enough for everyone, the system decides where supplies go first, finds a road that avoids the flood, and shows why.
@@ -12,17 +14,34 @@ Scenarios & Modes (Event Picker):
 - **Replay: Nellore Cyclone Michaung (Dec 3-6, 2023)**: real Census 2011 mandal populations (`Indukurpet 58,543`, `Kovur 76,598`, `Buchireddipalem 78,470`, `Kodavalur 48,820`, `Muthukur 58,003`), Open-Meteo 2023 hourly rainfall, Open-Meteo GloFAS river discharge (`5,357 m3/s` at Kovur), and OpenStreetMap Overpass hospital locations (fleet, supplier stock, and hospital staging populations are tagged `Simulated`; exposed population is tagged `estimate`). Zero live calls in Replay mode.
 - **Live: Current Hazards**: fetches live Open-Meteo current rainfall, GloFAS river discharge, and GDACS active flood/cyclone alerts with automatic cached fallback.
 
+## Agent Architecture
+
+```mermaid
+flowchart LR
+  Feeds["Data Feeds (Open-Meteo, GloFAS, GDACS, GPS, Intake)"] --> Bus["In-Tick Message Bus (src/agents/bus.ts)"]
+  Bus --> Weather["Weather & Hazard Agent (src/agents/weatherHazardAgent.ts)"]
+  Bus --> Triage["Supply & Triage Agent (src/agents/supplyTriageAgent.ts)"]
+  Bus --> Safety["Route Safety Agent (src/agents/routeSafetyAgent.ts)"]
+  Weather --> Bus
+  Triage --> Bus
+  Safety -->|"approve / veto / counter_propose"| Bus
+  Bus --> Dispatcher["Dispatcher Agent (src/agents/dispatcherAgent.ts)"]
+  Dispatcher -->|"confidence >= 0.75 & clear"| Trucks["Truck Fleet Dispatch"]
+  Dispatcher -->|"confidence < 0.75 or hazard"| Commander["Human Commander Gate (20 s timeout)"]
+  Commander -->|"Approve / Reroute / Reject"| Trucks
+```
+
 ## How it maps to the problem statement
 
-| Requirement                                          | Implementation                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Continuously monitor weather                         | Weather & Hazard Agent replays real Open-Meteo hourly rainfall (archive, 31 Aug to 2 Sep 2024) at 6 sample points and maps mm/h to route risk. Live Open-Meteo rainfall in Online mode. `src/engine/weather.ts`                                                                                                      |
-| Monitor vehicle locations                            | 6 trucks report simulated GPS every 30 sim seconds and move along real road geometry. GPS Dropout lowers data freshness and confidence. `src/engine/simulator.ts`                                                                                                                                                    |
-| Identify available supplies from regional suppliers  | 3 Regional Suppliers with live stock and reservations, so two trucks never claim the same units. Hospital-first scarcity rule when stock is short. `src/engine/simulator.ts`                                                                                                                                         |
-| Determine safe delivery routes around affected areas | Routes cached from openrouteservice, with flood-avoiding variants for 5 saved flood zones. Any route crossing an active flood is infeasible; routes within 300 m carry a risk penalty. Trucks already on the road are rerouted mid-trip. `src/engine/floodReroute.ts`                                                |
-| Autonomously coordinate relief orders and deliveries | Hungarian matching assigns trucks to orders, then multi-stop rounds add stops while capacity and stock remain. Order lifecycle: created, reserved, picked up, partially delivered, delivered, blocked. `src/engine/hungarian.ts`, `src/engine/cost.ts`                                                               |
-| Collaborative network of specialised AI agents       | Weather & Hazard, Supply & Triage, Route Safety (can veto) and Dispatcher agents negotiate in a visible feed. Gemini parses typed field reports, **Record Voice** (`MediaRecorder`, Telugu/Hindi/English -> `voice_intake`), and **Photo-to-Reroute** road flood images (`photo_hazard`), plus phrases explanations. |
-| Human oversight                                      | Dispatches with confidence below 0.75, or routes near a hazard, go to the Human Commander queue (Approve, Reroute, Reject). Unanswered requests apply the safest option after 20 seconds.                                                                                                                            |
+| Requirement                                          | Implementation                                                                                                                                                                                                           |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Continuously monitor weather                         | Weather & Hazard Agent (`src/agents/weatherHazardAgent.ts`) posts `HazardUpdate` every 10 sim min from Open-Meteo rainfall/GloFAS snapshots, or auto-refreshes every 5 min in Live mode (`src/hooks/useLiveHazards.ts`). |
+| Monitor vehicle locations                            | 6 trucks report simulated GPS every 30 sim seconds via `src/engine/sim/telemetry.ts` and move along real road geometry (`src/engine/sim/movement.ts`). GPS Dropout lowers data freshness and confidence.                 |
+| Identify available supplies from regional suppliers  | Supply & Triage Agent (`src/agents/supplyTriageAgent.ts`) tracks Regional Supplier stock and reservations with hospital-first scarcity caps (`src/engine/sim/scarcity.ts`).                                              |
+| Determine safe delivery routes around affected areas | Route Safety Agent (`src/agents/routeSafetyAgent.ts`) issues `approve`, `veto`, or `counter_propose` messages using cached ORS routes and flood-avoiding variants (`src/engine/floodReroute.ts`).                        |
+| Autonomously coordinate relief orders and deliveries | Dispatcher Agent (`src/agents/dispatcherAgent.ts`) reconciles vetoes via the in-tick bus (`src/agents/bus.ts`) over Hungarian + multi-stop assignments (`src/engine/hungarian.ts`, `src/engine/sim/planning.ts`).        |
+| Collaborative network of specialised AI agents       | Four-role agent bus (`src/agents/`) generates the Agent Negotiation Feed and per-card negotiation threads. Gemini parses typed, voice (`voice_intake`), and photo (`photo_hazard`) inputs (`src/engine/intake/`).        |
+| Human oversight                                      | Dispatches with confidence below 0.75, GPS dropout, or routes near a hazard escalate to the Human Commander queue (`src/engine/sim/commander.ts`) with a 20 s auto-safest timeout.                                       |
 
 ## Design principles
 
