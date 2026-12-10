@@ -57,7 +57,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 78 tests across 9 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
+npm test             # 83 tests across 10 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run lint
