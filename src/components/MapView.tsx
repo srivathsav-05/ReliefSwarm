@@ -517,8 +517,8 @@ export function MapView({
         </div>
       )}
 
-      {/* Bottom-left Map Legend (spells out Water, Medkits, Food, Blankets) */}
-      <div className="absolute bottom-3 left-3 z-[400] bg-surface-panel/95 border border-outline rounded p-grid-1 max-w-[285px] shadow-lg">
+      {/* Bottom-left Map Legend (spells out Water, Medkits, Food, Blankets + unit definitions) */}
+      <div className="absolute bottom-3 left-3 z-[400] bg-surface-panel/95 border border-outline rounded p-grid-1 max-w-[320px] shadow-lg">
         <div className="font-label text-section-label uppercase text-on-surface-muted mb-1">
           Map Legend
         </div>
@@ -556,8 +556,15 @@ export function MapView({
             <span>Rain Sensor</span>
           </div>
         </div>
-        <div className="mt-1.5 pt-1 border-t border-outline text-[11px] text-on-surface-muted">
-          Supplies tracked: Water, Medkits, Food, Blankets
+        <div className="mt-1.5 pt-1 border-t border-outline text-[10px] text-on-surface-muted space-y-0.5">
+          <div>
+            <span className="text-on-surface">Water:</span> 20 L can |{' '}
+            <span className="text-on-surface">Food:</span> family ration kit (5 people, 1 day)
+          </div>
+          <div>
+            <span className="text-on-surface">Medkits:</span> 1 kit |{' '}
+            <span className="text-on-surface">Blankets:</span> 1 blanket (planning assumptions)
+          </div>
         </div>
       </div>
     </div>

@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CommanderDock } from './components/CommanderDock';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { FooterBar } from './components/FooterBar';
 import { MapView } from './components/MapView';
-import { RightPanel } from './components/RightPanel';
+import { RightPanel, type PanelTab } from './components/RightPanel';
 import { TopBar } from './components/TopBar';
+import { DEMO_FLOOD_SHAPE_ID, shouldTriggerDemoFlood } from './data/demoFlood';
 import { SAVED_FLOOD_SHAPES } from './data/floodShapes';
+import { runHeadlessBenchmark, type BenchmarkReport } from './engine/benchmark';
 import { resolveOnlineFloodReroute } from './engine/floodReroute';
 import { parseReliefNeedInput } from './engine/geminiClient';
 import {
@@ -44,10 +47,18 @@ export function App() {
   const [injectFloodOpen, setInjectFloodOpen] = useState(false);
   const [lastIntakeNotice, setLastIntakeNotice] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<PanelTab>('overview');
+  const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkReport | null>(null);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [autoPlayActive, setAutoPlayActive] = useState(false);
+  const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
+
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
   const geminiCacheRef = useRef<GeminiCacheSnapshot | null>(null);
   const liveWeatherRef = useRef<WeatherHazardReading[] | null>(null);
+  const autoPlayRef = useRef(false);
+  autoPlayRef.current = autoPlayActive;
 
   useEffect(() => {
     let active = true;
@@ -93,7 +104,6 @@ export function App() {
     };
   }, []);
 
-  // Poll live current Open-Meteo rainfall only when Online Mode + Live Weather toggle are active
   useEffect(() => {
     if (!onlineMode || !liveWeatherEnabled) {
       liveWeatherRef.current = null;
@@ -116,7 +126,21 @@ export function App() {
       });
   }, [onlineMode, liveWeatherEnabled]);
 
-  // Main simulation tick + real-time 20 s Commander queue countdown
+  const executeBenchmark = useCallback(() => {
+    if (!snapshotRef.current) return;
+    setBenchmarkRunning(true);
+    window.setTimeout(() => {
+      try {
+        const report = runHeadlessBenchmark(snapshotRef.current!, weatherRef.current, 30);
+        setBenchmarkReport(report);
+        setActiveTab('benchmark');
+      } finally {
+        setBenchmarkRunning(false);
+      }
+    }, 20);
+  }, []);
+
+  // Main simulation tick + real-time 20 s Commander queue countdown + Auto-Play orchestration
   useEffect(() => {
     if (routesStatus !== 'ready') return;
     const timer = window.setInterval(() => {
@@ -125,6 +149,7 @@ export function App() {
         if (next.commanderQueue.length > 0) {
           next = tickCommanderQueue(next, TICK_INTERVAL_MS / 1000);
         }
+
         if (next.runState === 'running' && snapshotRef.current) {
           const dtSim =
             (TICK_INTERVAL_MS / 1000) * BASE_SIM_SEC_PER_REAL_SEC * next.speedMultiplier;
@@ -136,13 +161,51 @@ export function App() {
             onlineMode && liveWeatherEnabled ? liveWeatherRef.current : null,
             geminiCacheRef.current
           );
+
+          // Conditional Auto-Play demo flood trigger: works at ANY sim speed (1x..10x)
+          if (autoPlayRef.current && shouldTriggerDemoFlood(next)) {
+            const shape = SAVED_FLOOD_SHAPES.find((s) => s.id === DEMO_FLOOD_SHAPE_ID);
+            if (shape) {
+              next = applyInjectedFlood(
+                next,
+                {
+                  id: `fl_demo_${shape.id}_${Math.round(next.simTimeSec)}`,
+                  name: shape.name,
+                  source: 'saved',
+                  shapeId: shape.id,
+                  polygon: shape.polygon,
+                  createdAtSimSec: next.simTimeSec,
+                },
+                snapshotRef.current,
+                undefined,
+                geminiCacheRef.current
+              );
+              setAutoPlayStage(
+                `Auto-Play: ${shape.name} hit Truck 2 -> Rerouted -> Finishing deliveries & benchmark`
+              );
+            }
+          }
+
+          // Auto-Play completion check after demo flood has triggered & deliveries progressed
+          if (
+            autoPlayRef.current &&
+            next.activeFloods.some((f) => f.shapeId === DEMO_FLOOD_SHAPE_ID) &&
+            next.simTimeSec >= 900
+          ) {
+            autoPlayRef.current = false;
+            setAutoPlayActive(false);
+            setAutoPlayStage('Auto-Play complete: 30-run Benchmark ready');
+            window.setTimeout(() => {
+              executeBenchmark();
+            }, 50);
+          }
         }
         return next;
       });
     }, TICK_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [routesStatus, onlineMode, liveWeatherEnabled]);
+  }, [routesStatus, onlineMode, liveWeatherEnabled, executeBenchmark]);
 
   const handleStartPause = () => {
     if (routesStatus !== 'ready') return;
@@ -153,8 +216,26 @@ export function App() {
   };
 
   const handleReset = () => {
+    setAutoPlayActive(false);
+    setAutoPlayStage(null);
     setSimState(createInitialSimulationState());
     setLastIntakeNotice(null);
+  };
+
+  const handleToggleAutoPlay = () => {
+    if (routesStatus !== 'ready') return;
+    if (autoPlayActive) {
+      setAutoPlayActive(false);
+      setAutoPlayStage(null);
+      return;
+    }
+    const fresh = createInitialSimulationState();
+    fresh.runState = 'running';
+    fresh.speedMultiplier = 5;
+    setSimState(fresh);
+    setActiveTab('overview');
+    setAutoPlayActive(true);
+    setAutoPlayStage('Auto-Play: Wave 1 & GGH Hospital vs Benz Circle Depot -> Waiting for demo flood');
   };
 
   const handleSpeedChange = (speed: number) => {
@@ -269,6 +350,8 @@ export function App() {
         onlineMode={onlineMode}
         rateLimited={rateLimited}
         injectFloodOpen={injectFloodOpen}
+        autoPlayActive={autoPlayActive}
+        benchmarkRunning={benchmarkRunning}
         onStartPause={handleStartPause}
         onReset={handleReset}
         onSpeedChange={handleSpeedChange}
@@ -277,40 +360,52 @@ export function App() {
           setRateLimited(false);
         }}
         onToggleInjectFlood={() => setInjectFloodOpen((v) => !v)}
+        onRunBenchmark={executeBenchmark}
+        onToggleAutoPlay={handleToggleAutoPlay}
       />
 
-      {/* 65/35 command-center split */}
+      {/* 65/35 command-center split wrapped in ErrorBoundaries */}
       <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr]">
         <div className="min-h-[340px] h-full">
-          <MapView
-            suppliers={simState.suppliers}
-            sites={simState.sites}
-            orders={simState.orders}
-            trucks={simState.trucks}
-            activeFloods={simState.activeFloods}
-            weatherReadings={simState.weatherReadings}
-            weatherSourceLabel={
-              liveWeatherEnabled && onlineMode
-                ? 'Rainfall: Live (Open-Meteo current)'
-                : simState.weatherSourceLabel
-            }
-            onlineMode={onlineMode}
-            injectFloodOpen={injectFloodOpen}
-            onCloseInjectFlood={() => setInjectFloodOpen(false)}
-            onInjectSavedFlood={handleInjectSavedFlood}
-            onInjectDrawnFlood={handleInjectDrawnFlood}
-            onClearFloods={handleClearFloods}
-          />
+          <ErrorBoundary label="Map View">
+            <MapView
+              suppliers={simState.suppliers}
+              sites={simState.sites}
+              orders={simState.orders}
+              trucks={simState.trucks}
+              activeFloods={simState.activeFloods}
+              weatherReadings={simState.weatherReadings}
+              weatherSourceLabel={
+                liveWeatherEnabled && onlineMode
+                  ? 'Rainfall: Live (Open-Meteo current)'
+                  : simState.weatherSourceLabel
+              }
+              onlineMode={onlineMode}
+              injectFloodOpen={injectFloodOpen}
+              onCloseInjectFlood={() => setInjectFloodOpen(false)}
+              onInjectSavedFlood={handleInjectSavedFlood}
+              onInjectDrawnFlood={handleInjectDrawnFlood}
+              onClearFloods={handleClearFloods}
+            />
+          </ErrorBoundary>
         </div>
         <div className="min-h-0 h-full overflow-hidden">
-          <RightPanel
-            state={simState}
-            onlineMode={onlineMode && !rateLimited}
-            liveWeatherEnabled={liveWeatherEnabled}
-            onToggleLiveWeather={() => setLiveWeatherEnabled((v) => !v)}
-            onSubmitNeed={handleSubmitNeed}
-            lastIntakeNotice={lastIntakeNotice}
-          />
+          <ErrorBoundary label="Operations Panel">
+            <RightPanel
+              state={simState}
+              onlineMode={onlineMode && !rateLimited}
+              liveWeatherEnabled={liveWeatherEnabled}
+              onToggleLiveWeather={() => setLiveWeatherEnabled((v) => !v)}
+              onSubmitNeed={handleSubmitNeed}
+              lastIntakeNotice={lastIntakeNotice}
+              benchmarkReport={benchmarkReport}
+              benchmarkRunning={benchmarkRunning}
+              onRunBenchmark={executeBenchmark}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              autoPlayStage={autoPlayStage}
+            />
+          </ErrorBoundary>
         </div>
       </main>
 

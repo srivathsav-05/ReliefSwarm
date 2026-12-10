@@ -2,6 +2,7 @@ import {
   CONFIDENCE_WEIGHTS,
   ITEM_CRITICALITY,
   LAMBDA,
+  MARGIN_NORMALIZATION_MIN,
   TIER_WEIGHTS,
   URGENCY_MAX_WAIT_MIN,
   VULNERABLE_MULTIPLIER,
@@ -49,12 +50,12 @@ export function computeConfidence(params: {
 }): ConfidenceBreakdown {
   const { bestCost, secondBestCost, hazardClearance, dataFreshness, stockCertainty } = params;
 
-  // Normalized margin between best and second-best option cost on a 10-minute scale.
+  // Normalized margin between best and second-best option cost using MARGIN_NORMALIZATION_MIN.
   // If no competing option exists, margin is 1.0 (uncontested).
   const margin =
     secondBestCost === null
       ? 1.0
-      : clamp01((secondBestCost - bestCost) / 10);
+      : clamp01((secondBestCost - bestCost) / MARGIN_NORMALIZATION_MIN);
 
   const total = clamp01(
     CONFIDENCE_WEIGHTS.margin * margin +

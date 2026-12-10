@@ -39,12 +39,13 @@ export const ITEM_CRITICALITY: Record<SiteTier, Record<SupplyItem, number>> = {
 };
 
 export const CONFIDENCE_WEIGHTS = {
-  margin: 0.40,
-  hazardClearance: 0.25,
-  dataFreshness: 0.20,
-  stockCertainty: 0.15,
+  margin: 0.15,
+  hazardClearance: 0.36,
+  dataFreshness: 0.35,
+  stockCertainty: 0.14,
 } as const;
 
+export const MARGIN_NORMALIZATION_MIN = 2.0;
 export const AUTONOMY_CONFIDENCE_THRESHOLD = 0.75;
 export const HAZARD_CLEARANCE_METERS = 300;
 export const LOADING_DURATION_SIM_SEC = 45;

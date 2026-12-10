@@ -8,6 +8,8 @@ import {
   Truck as TruckIcon,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { UNIT_DEFINITIONS } from '../config/demand';
+import type { BenchmarkReport, MetricStats } from '../engine/benchmark';
 import { formatSimTime } from '../engine/simulator';
 import type {
   AgentRole,
@@ -25,9 +27,15 @@ interface RightPanelProps {
   onToggleLiveWeather: () => void;
   onSubmitNeed: (text: string) => Promise<void>;
   lastIntakeNotice: string | null;
+  benchmarkReport: BenchmarkReport | null;
+  benchmarkRunning: boolean;
+  onRunBenchmark: () => void;
+  activeTab: PanelTab;
+  onTabChange: (tab: PanelTab) => void;
+  autoPlayStage: string | null;
 }
 
-type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark';
+export type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark';
 
 const AGENT_STYLES: Record<AgentRole, { badge: string; border: string }> = {
   weather: {
@@ -56,6 +64,11 @@ const ORDER_STATUS_STYLES: Record<OrderStatus, string> = {
   blocked: 'bg-danger-container text-on-danger-container border border-danger/50',
   delivered: 'bg-success-container text-on-success-container',
 };
+
+function formatStat(stat: MetricStats | null, unit = ''): string {
+  if (!stat) return '--';
+  return `${stat.mean}${unit} (${stat.min}-${stat.max})`;
+}
 
 function SupplierCard({ sup }: { sup: RegionalSupplier }) {
   return (
@@ -142,8 +155,13 @@ export function RightPanel({
   onToggleLiveWeather,
   onSubmitNeed,
   lastIntakeNotice,
+  benchmarkReport,
+  benchmarkRunning,
+  onRunBenchmark,
+  activeTab,
+  onTabChange,
+  autoPlayStage,
 }: RightPanelProps) {
-  const [tab, setTab] = useState<PanelTab>('overview');
   const [decisionIdx, setDecisionIdx] = useState(0);
   const [needText, setNeedText] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -207,6 +225,13 @@ export function RightPanel({
         </div>
       </div>
 
+      {/* Auto-Play status banner */}
+      {autoPlayStage && (
+        <div className="px-grid-2 py-1.5 bg-primary-container border-b border-primary/40 text-[11px] font-mono text-on-primary-container shrink-0">
+          {autoPlayStage}
+        </div>
+      )}
+
       {/* Weather source bar */}
       <div className="px-grid-2 py-1.5 bg-surface border-b border-outline flex items-center justify-between gap-2 text-[11px] shrink-0">
         <div className="flex items-center gap-1.5 text-on-surface-muted min-w-0">
@@ -250,9 +275,9 @@ export function RightPanel({
           <button
             key={item.id}
             type="button"
-            onClick={() => setTab(item.id)}
+            onClick={() => onTabChange(item.id)}
             className={`px-2 py-2 font-label text-label-md border-b-2 transition-colors duration-state-change ${
-              tab === item.id
+              activeTab === item.id
                 ? 'border-primary text-primary'
                 : 'border-transparent text-on-surface-muted hover:text-on-surface'
             }`}
@@ -264,9 +289,9 @@ export function RightPanel({
 
       {/* Panel Body */}
       <div className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2">
-        {tab === 'overview' && (
+        {activeTab === 'overview' && (
           <>
-            {/* Report a need (Gemini / Offline cached & deterministic intake) */}
+            {/* Report a need */}
             <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
               <div className="flex items-center justify-between">
                 <label
@@ -375,7 +400,6 @@ export function RightPanel({
                     </div>
                   )}
 
-                  {/* Confidence Breakdown */}
                   <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
                     <div className="bg-surface-panel rounded-sm p-1 border border-outline">
                       <div className="text-on-surface-muted">Margin</div>
@@ -470,19 +494,49 @@ export function RightPanel({
               )}
             </section>
 
-            {/* Benchmark empty state */}
-            <section className="rounded bg-surface border border-outline p-grid-2 space-y-1">
-              <div className="font-label text-section-label uppercase text-on-surface-muted">
-                Benchmark Scoreboard
+            {/* Benchmark Preview Card */}
+            <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-label text-section-label uppercase text-on-surface-muted">
+                  Benchmark Scoreboard
+                </span>
+                {benchmarkReport && (
+                  <button
+                    type="button"
+                    onClick={() => onTabChange('benchmark')}
+                    className="font-mono text-[11px] text-primary hover:underline"
+                  >
+                    View full table
+                  </button>
+                )}
               </div>
-              <p className="text-body-sm text-on-surface-muted">
-                Run the benchmark to see results
-              </p>
+              {!benchmarkReport ? (
+                <p className="text-body-sm text-on-surface-muted">
+                  Run the benchmark to see results
+                </p>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
+                  {benchmarkReport.summaries.map((s) => (
+                    <div
+                      key={s.policy}
+                      className="rounded-sm bg-surface-panel border border-outline p-1.5"
+                    >
+                      <div className="text-on-surface-muted truncate">{s.label}</div>
+                      <div className="text-on-surface font-semibold">
+                        {s.priorityWeightedDeliveredPct.mean}% need
+                      </div>
+                      <div className="text-[10px] text-primary">
+                        {s.autonomyPct ? `${s.autonomyPct.mean}% auto` : `${s.wastedTrips.mean} wasted`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </>
         )}
 
-        {tab === 'orders' && (
+        {activeTab === 'orders' && (
           <section className="space-y-1.5">
             {state.orders.length === 0 ? (
               <div className="rounded bg-surface border border-outline p-grid-2 text-body-sm text-on-surface-muted">
@@ -494,22 +548,185 @@ export function RightPanel({
           </section>
         )}
 
-        {tab === 'suppliers' && (
+        {activeTab === 'suppliers' && (
           <section className="space-y-2">
             {state.suppliers.map((sup) => (
               <SupplierCard key={sup.id} sup={sup} />
             ))}
+            <div className="rounded bg-surface border border-outline p-grid-2 space-y-1">
+              <div className="font-label text-section-label uppercase text-on-surface-muted">
+                Unit Definitions & Assumptions
+              </div>
+              {SUPPLY_ITEMS.map((item) => (
+                <div key={item} className="text-[11px] text-on-surface-muted">
+                  <span className="text-on-surface font-medium">{item}:</span>{' '}
+                  {UNIT_DEFINITIONS[item].label} ({UNIT_DEFINITIONS[item].detail})
+                </div>
+              ))}
+              <div className="text-[10px] font-mono text-on-surface-muted pt-1 border-t border-outline">
+                Trucks, stock, and per-person unit rates are simulated planning assumptions.
+              </div>
+            </div>
           </section>
         )}
 
-        {tab === 'benchmark' && (
-          <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
-            <div className="font-title text-title-sm text-on-surface">
-              Benchmark Scoreboard
+        {activeTab === 'benchmark' && (
+          <section className="space-y-grid-2">
+            <div className="rounded bg-surface border border-outline p-grid-2 flex items-center justify-between gap-2">
+              <div>
+                <div className="font-title text-title-sm text-on-surface">
+                  Benchmark Scoreboard (30 Seeded Runs)
+                </div>
+                <div className="text-[11px] text-on-surface-muted">
+                  Same scenarios, same cached ORS routes. Mean and min-max range shown.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={benchmarkRunning}
+                onClick={onRunBenchmark}
+                className="h-8 px-2.5 rounded bg-primary text-on-primary font-label text-label-sm disabled:opacity-45 shrink-0"
+              >
+                {benchmarkRunning ? 'Running...' : benchmarkReport ? 'Re-run' : 'Run Benchmark'}
+              </button>
             </div>
-            <p className="text-body-sm text-on-surface-muted">
-              Run the benchmark to see results
-            </p>
+
+            {!benchmarkReport ? (
+              <div className="rounded bg-surface border border-outline p-grid-2 text-body-sm text-on-surface-muted">
+                Run the benchmark to see results
+              </div>
+            ) : (
+              <>
+                {/* 30-Run Mean & Min-Max Table */}
+                <div className="rounded bg-surface border border-outline p-grid-1 overflow-x-auto">
+                  <div className="font-label text-section-label uppercase text-on-surface-muted px-1 py-1">
+                    30 Seeded Variations: Mean (Min-Max)
+                  </div>
+                  <table className="w-full text-[11px] font-mono border-collapse">
+                    <thead>
+                      <tr className="border-b border-outline text-on-surface-muted text-left">
+                        <th className="py-1.5 px-1">Metric</th>
+                        {benchmarkReport.summaries.map((s) => (
+                          <th key={s.policy} className="py-1.5 px-1">
+                            {s.policy === 'relief_swarm'
+                              ? 'ReliefSwarm'
+                              : s.policy === 'greedy_priority'
+                                ? 'Greedy Priority'
+                                : 'Normal Dispatch'}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline">
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Priority need %</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.priorityWeightedDeliveredPct, '%')}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Requests done %</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.requestsFulfilledPct, '%')}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Hospital 1st aid</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.hospitalTimeToFirstAidMin, 'm')}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Avg delivery</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.avgDeliveryTimeMin, 'm')}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Total replans</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.totalReplans)}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Wasted trips</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td key={s.policy} className="py-1.5 px-1 text-on-surface">
+                            {formatStat(s.wastedTrips)}
+                          </td>
+                        ))}
+                      </tr>
+                      <tr>
+                        <td className="py-1.5 px-1 text-on-surface-muted">Autonomy %</td>
+                        {benchmarkReport.summaries.map((s) => (
+                          <td
+                            key={s.policy}
+                            className={`py-1.5 px-1 ${
+                              s.autonomyPct && s.autonomyPct.mean >= 80
+                                ? 'text-success font-semibold'
+                                : 'text-on-surface'
+                            }`}
+                          >
+                            {s.autonomyPct ? formatStat(s.autonomyPct, '%') : 'N/A (rule)'}
+                          </td>
+                        ))}
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Scripted Headline Scenario */}
+                <div className="rounded bg-surface border border-outline p-grid-1 overflow-x-auto">
+                  <div className="font-label text-section-label uppercase text-on-surface-muted px-1 py-1">
+                    Scripted Demo Scenario (Headline + Demo Flood)
+                  </div>
+                  <table className="w-full text-[11px] font-mono border-collapse">
+                    <thead>
+                      <tr className="border-b border-outline text-on-surface-muted text-left">
+                        <th className="py-1 px-1">Policy</th>
+                        <th className="py-1 px-1">Priority %</th>
+                        <th className="py-1 px-1">Replans</th>
+                        <th className="py-1 px-1">Wasted</th>
+                        <th className="py-1 px-1">Auto %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-outline">
+                      <tr>
+                        <td className="py-1 px-1 text-on-surface-muted">Normal Dispatch</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.normal.priorityWeightedDeliveredPct}%</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.normal.totalReplans}</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.normal.wastedTrips}</td>
+                        <td className="py-1 px-1">N/A</td>
+                      </tr>
+                      <tr>
+                        <td className="py-1 px-1 text-on-surface-muted">Greedy Priority</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.greedy.priorityWeightedDeliveredPct}%</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.greedy.totalReplans}</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.greedy.wastedTrips}</td>
+                        <td className="py-1 px-1">N/A</td>
+                      </tr>
+                      <tr className="text-primary">
+                        <td className="py-1 px-1 font-semibold">ReliefSwarm</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.priorityWeightedDeliveredPct}%</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.totalReplans}</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.wastedTrips}</td>
+                        <td className="py-1 px-1">{benchmarkReport.headline.reliefSwarm.autonomyPct}%</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </section>
         )}
       </div>

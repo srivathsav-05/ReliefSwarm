@@ -1,4 +1,14 @@
-import { AlertTriangle, Pause, Play, RotateCcw, Waves, Wifi, WifiOff } from 'lucide-react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Pause,
+  Play,
+  PlayCircle,
+  RotateCcw,
+  Waves,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 import { formatSimTime } from '../engine/simulator';
 import type { SimRunState } from '../types/domain';
 
@@ -12,11 +22,15 @@ interface TopBarProps {
   onlineMode: boolean;
   rateLimited: boolean;
   injectFloodOpen: boolean;
+  autoPlayActive: boolean;
+  benchmarkRunning: boolean;
   onStartPause: () => void;
   onReset: () => void;
   onSpeedChange: (speed: number) => void;
   onToggleOnline: () => void;
   onToggleInjectFlood: () => void;
+  onRunBenchmark: () => void;
+  onToggleAutoPlay: () => void;
 }
 
 const SPEED_OPTIONS = [1, 2, 5, 10];
@@ -31,11 +45,15 @@ export function TopBar({
   onlineMode,
   rateLimited,
   injectFloodOpen,
+  autoPlayActive,
+  benchmarkRunning,
   onStartPause,
   onReset,
   onSpeedChange,
   onToggleOnline,
   onToggleInjectFlood,
+  onRunBenchmark,
+  onToggleAutoPlay,
 }: TopBarProps) {
   const isRunning = runState === 'running';
   const startDisabled = routesStatus !== 'ready';
@@ -57,12 +75,12 @@ export function TopBar({
             ReliefSwarm
           </span>
         </div>
-        <span className="hidden xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
+        <span className="hidden 2xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
           Vijayawada (Simulated)
         </span>
       </div>
 
-      <div className="flex items-center gap-grid-1 sm:gap-grid-2">
+      <div className="flex items-center gap-grid-1 flex-wrap justify-end">
         <div className="flex items-center gap-grid-1 px-grid-1 py-1 rounded bg-surface border border-outline">
           <span className="font-mono text-mono-md text-on-surface tabular-nums">
             {formatSimTime(simTimeSec)}
@@ -103,8 +121,23 @@ export function TopBar({
 
         <button
           type="button"
+          onClick={onToggleAutoPlay}
+          disabled={startDisabled}
+          className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded border font-label text-label-md transition-colors duration-state-change disabled:opacity-45 ${
+            autoPlayActive
+              ? 'bg-success-container border-success text-on-success-container'
+              : 'bg-surface border-outline text-on-surface hover:border-primary'
+          }`}
+          title="Run scripted Auto-Play Demo (headline triage -> conditional flood reroute -> benchmark)"
+        >
+          <PlayCircle className="w-3.5 h-3.5" />
+          <span>{autoPlayActive ? 'Stop Demo' : 'Auto-Play Demo'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onToggleInjectFlood}
-          disabled={routesStatus !== 'ready'}
+          disabled={startDisabled}
           className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded font-label text-label-md border transition-colors duration-state-change disabled:opacity-45 ${
             injectFloodOpen
               ? 'bg-danger-container border-danger text-on-danger-container'
@@ -112,7 +145,20 @@ export function TopBar({
           }`}
         >
           <AlertTriangle className="w-3.5 h-3.5" />
-          <span>Inject Flood</span>
+          <span className="hidden sm:inline">Inject Flood</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onRunBenchmark}
+          disabled={startDisabled || benchmarkRunning}
+          className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change disabled:opacity-45"
+          title="Run 30-variation headless benchmark comparing Normal Dispatch, Greedy Priority, and ReliefSwarm"
+        >
+          <BarChart3 className="w-3.5 h-3.5 text-primary" />
+          <span className="hidden md:inline">
+            {benchmarkRunning ? 'Running...' : 'Run Benchmark'}
+          </span>
         </button>
 
         <button
@@ -122,7 +168,7 @@ export function TopBar({
           title="Reset simulation to 00:00:00"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span className="hidden md:inline">Reset</span>
+          <span className="hidden xl:inline">Reset</span>
         </button>
 
         <div
@@ -161,7 +207,7 @@ export function TopBar({
           ) : (
             <WifiOff className="w-3.5 h-3.5 text-on-surface-muted" />
           )}
-          <span className="hidden lg:inline">
+          <span className="hidden xl:inline">
             {rateLimited
               ? 'Offline (Cap hit)'
               : onlineMode

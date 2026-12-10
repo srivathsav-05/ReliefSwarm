@@ -1,3 +1,4 @@
+import * as turf from '@turf/turf';
 import {
   AUTONOMY_CONFIDENCE_THRESHOLD,
   LOADING_DURATION_SIM_SEC,
@@ -194,6 +195,14 @@ function findBlockingFloodNameForSite(
 ): string | null {
   if (activeFloods.length === 0) return null;
 
+  // If the site itself is inside an active flood polygon, it is immediately cut off
+  const sitePt = turf.point([site.lng, site.lat]);
+  for (const flood of activeFloods) {
+    if (turf.booleanPointInPolygon(sitePt, turf.polygon([flood.polygon]))) {
+      return flood.name;
+    }
+  }
+
   for (const sup of suppliers) {
     const safe = selectSafeRouteOption(
       snapshot,
@@ -321,6 +330,14 @@ function evaluateTruckOrderOption(
 
   const remainingNeed = order.quantity - order.fulfilledQuantity - order.reservedQuantity;
   if (remainingNeed <= 0 || scarcityCap <= 0) return null;
+
+  // If the destination site itself is inside an active flood polygon, no route can safely deliver
+  const sitePt = turf.point([site.lng, site.lat]);
+  for (const flood of activeFloods) {
+    if (turf.booleanPointInPolygon(sitePt, turf.polygon([flood.polygon]))) {
+      return null;
+    }
+  }
 
   const plannedQty = Math.min(remainingNeed, truck.capacity);
   const waitingMinutes = Math.max(0, (simTimeSec - order.createdAtSimSec) / 60);

@@ -59,9 +59,9 @@ describe('Phase 2 Weather & Hazard model', () => {
 });
 
 describe('Phase 2 Demand config & strict Gemini validation', () => {
-  it('computes Water quantity = people * 3 L/person/day * 1.5 if urgent (300 -> 1350)', () => {
-    expect(computeDemandQuantity('Water', 300, true)).toBe(1350);
-    expect(computeDemandQuantity('Water', 300, false)).toBe(900);
+  it('computes Water quantity = people * 0.15 can/person/day * 1.5 if urgent (300 -> 68 cans)', () => {
+    expect(computeDemandQuantity('Water', 300, true)).toBe(68);
+    expect(computeDemandQuantity('Water', 300, false)).toBe(45);
 
     const parsed = parseOrderDeterministic(
       'Singh Nagar shelter, 300 people, urgent water',
@@ -70,13 +70,13 @@ describe('Phase 2 Demand config & strict Gemini validation', () => {
     expect(parsed.siteId).toBe('site_singhnagar');
     expect(parsed.item).toBe('Water');
     expect(parsed.peopleCount).toBe(300);
-    expect(parsed.quantity).toBe(1350);
+    expect(parsed.quantity).toBe(68);
     expect(parsed.urgent).toBe(true);
 
     const initial = createInitialSimulationState();
     const after = addAdHocOrder(initial, parsed);
     expect(after.orders).toHaveLength(1);
-    expect(after.orders[0].quantity).toBe(1350);
+    expect(after.orders[0].quantity).toBe(68);
   });
 
   it('rejects invalid Gemini intake payloads and invalid why sentences', () => {
@@ -351,5 +351,28 @@ describe('Phase 2 Proxy Rate Limiting', () => {
     const blockedGemini = checkAndRecordRateLimit('gemini', '10.0.0.99', 2000);
     expect(blockedGemini.allowed).toBe(false);
     expect(blockedGemini.status).toBe(429);
+  });
+
+  it('marks Benz Circle depot order as blocked when flood_benz_underpass covers it', () => {
+    const snapshot = routesSnapshotData as unknown as RouteSnapshot;
+    const weather = weatherSnapshotData as unknown as WeatherSnapshot;
+    const benzShape = SAVED_FLOOD_SHAPES.find((s) => s.id === 'flood_benz_underpass')!;
+    let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
+    state = stepSimulation(state, 5, snapshot, weather);
+    state = stepSimulation(state, 15, snapshot, weather);
+
+    const flood: ActiveFlood = {
+      id: 'fl_benz_cover',
+      name: benzShape.name,
+      source: 'saved',
+      shapeId: benzShape.id,
+      polygon: benzShape.polygon,
+      createdAtSimSec: state.simTimeSec,
+    };
+    state = applyInjectedFlood(state, flood, snapshot);
+    const benzOrder = state.orders.find((o) => o.siteId === 'site_benz');
+    expect(benzOrder).toBeDefined();
+    expect(benzOrder!.status).toBe('blocked');
+    expect(benzOrder!.blockedReason).toContain(benzShape.name);
   });
 });
