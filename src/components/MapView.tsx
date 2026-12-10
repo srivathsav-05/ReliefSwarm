@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CircleMarker,
   MapContainer,
@@ -9,6 +9,7 @@ import {
   Polyline,
   Popup,
   TileLayer,
+  useMap,
   useMapEvents,
 } from 'react-leaflet';
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
@@ -16,6 +17,8 @@ import { VIJAYAWADA_CENTER } from '../data/vijayawada';
 import { clampFloodPolygon } from '../engine/floodReroute';
 import type {
   ActiveFlood,
+  FloodShape,
+  LatLng,
   LngLat,
   RegionalSupplier,
   ReliefOrder,
@@ -36,6 +39,9 @@ interface MapViewProps {
   weatherSourceLabel: string;
   onlineMode: boolean;
   injectFloodOpen: boolean;
+  mapCenter?: LatLng;
+  mapZoom?: number;
+  floodShapes?: FloodShape[];
   onCloseInjectFlood: () => void;
   onInjectSavedFlood: (shapeId: string) => void;
   onInjectDrawnFlood: (polygon: LngLat[]) => void;
@@ -97,6 +103,14 @@ function DrawClickHandler({
   return null;
 }
 
+function MapViewportSync({ center, zoom }: { center: LatLng; zoom: number }) {
+  const map = useMap();
+  useEffect(() => {
+    map.setView(center, zoom);
+  }, [map, center, zoom]);
+  return null;
+}
+
 export function MapView({
   suppliers,
   sites,
@@ -107,19 +121,28 @@ export function MapView({
   weatherSourceLabel,
   onlineMode,
   injectFloodOpen,
+  mapCenter = VIJAYAWADA_CENTER,
+  mapZoom = 13,
+  floodShapes = SAVED_FLOOD_SHAPES,
   onCloseInjectFlood,
   onInjectSavedFlood,
   onInjectDrawnFlood,
   onClearFloods,
 }: MapViewProps) {
   const supplierIcon = useMemo(() => createSupplierIcon(), []);
-  const [previewShapeId, setPreviewShapeId] = useState<string>(SAVED_FLOOD_SHAPES[0].id);
+  const [previewShapeId, setPreviewShapeId] = useState<string>(floodShapes[0]?.id ?? '');
   const [drawMode, setDrawMode] = useState(false);
   const [drawnVertices, setDrawnVertices] = useState<LngLat[]>([]);
 
+  useEffect(() => {
+    if (floodShapes.length > 0 && !floodShapes.some((s) => s.id === previewShapeId)) {
+      setPreviewShapeId(floodShapes[0].id);
+    }
+  }, [floodShapes, previewShapeId]);
+
   const previewShape = useMemo(
-    () => SAVED_FLOOD_SHAPES.find((s) => s.id === previewShapeId) ?? SAVED_FLOOD_SHAPES[0],
-    [previewShapeId]
+    () => floodShapes.find((s) => s.id === previewShapeId) ?? floodShapes[0],
+    [floodShapes, previewShapeId]
   );
 
   const handleApplyDrawn = () => {
@@ -133,12 +156,13 @@ export function MapView({
   return (
     <div className="relative w-full h-full bg-surface">
       <MapContainer
-        center={VIJAYAWADA_CENTER}
-        zoom={13}
+        center={mapCenter}
+        zoom={mapZoom}
         className="w-full h-full z-0"
         zoomControl={true}
         keyboard={true}
       >
+        <MapViewportSync center={mapCenter} zoom={mapZoom} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -326,11 +350,18 @@ export function MapView({
                     </div>
                   )}
                   <div className="flex items-center justify-between text-[11px] text-on-surface-muted">
-                    <span>Pop: {site.population.toLocaleString()} (Simulated)</span>
+                    <span>
+                      Pop: {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
+                    </span>
                     {site.vulnerable && (
                       <span className="text-warning font-medium">Vulnerable</span>
                     )}
                   </div>
+                  {site.exposedPopulation !== undefined && (
+                    <div className="text-[11px] font-mono text-primary">
+                      Exposed: ~{site.exposedPopulation.toLocaleString()} (estimate, sev {site.severity ?? 1})
+                    </div>
+                  )}
                   <div className="border-t border-outline pt-1 space-y-1">
                     {SUPPLY_ITEMS.map((item) => (
                       <div key={item} className="flex items-center justify-between font-mono text-[11px]">
@@ -443,7 +474,7 @@ export function MapView({
           {!drawMode ? (
             <div className="space-y-1.5">
               <div role="radiogroup" aria-label="Saved flood shapes" className="space-y-1 max-h-[190px] overflow-y-auto">
-                {SAVED_FLOOD_SHAPES.map((shape) => (
+                {floodShapes.map((shape) => (
                   <label
                     key={shape.id}
                     className={`flex items-start gap-2 p-1.5 rounded-sm border cursor-pointer text-xs ${

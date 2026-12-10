@@ -22,10 +22,11 @@ export function computeSiteValue(
   tier: SiteTier,
   vulnerable: boolean,
   item: SupplyItem,
-  waitingMinutes: number
+  waitingMinutes: number,
+  severity = 1.0
 ): number {
   const tierWeight = TIER_WEIGHTS[tier];
-  const urgency = computeUrgency(waitingMinutes);
+  const urgency = clamp01(computeUrgency(waitingMinutes) * Math.max(1, severity));
   const vulnerableMultiplier = vulnerable ? VULNERABLE_MULTIPLIER : 1.0;
   const itemCriticality = ITEM_CRITICALITY[tier][item];
 

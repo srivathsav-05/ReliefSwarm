@@ -48,6 +48,10 @@ export interface ReliefSite {
   lat: number;
   lng: number;
   population: number;
+  populationSource?: string;
+  exposedPopulation?: number;
+  exposedShare?: number;
+  severity?: number;
   vulnerable: boolean;
   needs: StockMap;
   delivered: StockMap;
@@ -282,6 +286,48 @@ export interface CommanderRequest {
   }>;
   safestAction: CommanderResolution;
   advisoryText: string;
+}
+
+export interface ScenarioDataSource {
+  dataset: string;
+  source: string;
+  year: string;
+  tag: 'real' | 'estimate' | 'Simulated';
+  detail: string;
+}
+
+export interface DischargePoint {
+  date: string;
+  mandalId: string;
+  mandalName: string;
+  dischargeM3s: number;
+}
+
+export interface ScenarioPack {
+  id: string;
+  mode: 'scripted' | 'replay';
+  title: string;
+  district: string;
+  eventDates: string;
+  mapCenter: LatLng;
+  mapZoom: number;
+  suppliers: RegionalSupplier[];
+  sites: ReliefSite[];
+  trucks: Truck[];
+  requests: Array<{
+    id: string;
+    triggerAtSimSec: number;
+    siteId: string;
+    item: SupplyItem;
+    quantity: number;
+    severity?: number;
+    note: string;
+  }>;
+  floodShapes: FloodShape[];
+  routes: RouteSnapshot;
+  weather: WeatherSnapshot;
+  dischargeTimeline: DischargePoint[];
+  dataSources: ScenarioDataSource[];
 }
 
 export type SimRunState = 'idle' | 'running' | 'paused' | 'completed';

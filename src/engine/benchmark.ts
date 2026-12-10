@@ -15,6 +15,7 @@ import type {
   ReliefSite,
   RouteOption,
   RouteSnapshot,
+  ScenarioPack,
   ScenarioRequest,
   SimulationState,
   Truck,
@@ -93,16 +94,20 @@ interface GeneratedVariation {
   floodTimeSec: number;
 }
 
-function buildVariation(seed: number): GeneratedVariation {
+function buildVariation(
+  seed: number,
+  baseRequests: ScenarioRequest[] = SCENARIO_REQUESTS,
+  floodShapes: FloodShape[] = SAVED_FLOOD_SHAPES
+): GeneratedVariation {
   if (seed === 0) {
     return {
-      requests: SCENARIO_REQUESTS.map((r) => ({ ...r })),
-      startShapeIndex: 4, // flood_jakkapudi_link
+      requests: baseRequests.map((r) => ({ ...r })),
+      startShapeIndex: Math.min(4, Math.max(0, floodShapes.length - 1)),
       floodTimeSec: 330,
     };
   }
   const rng = createRng(seed * 9973 + 17);
-  const requests: ScenarioRequest[] = SCENARIO_REQUESTS.map((req, idx) => {
+  const requests: ScenarioRequest[] = baseRequests.map((req, idx) => {
     // Jitter ALL requests (including first 7) so hospital time-to-first-aid varies naturally
     const timeJitter =
       idx < 7
@@ -115,7 +120,7 @@ function buildVariation(seed: number): GeneratedVariation {
       quantity: Math.max(25, Math.round(req.quantity * qtyScale)),
     };
   });
-  const startShapeIndex = seed % SAVED_FLOOD_SHAPES.length;
+  const startShapeIndex = seed % Math.max(1, floodShapes.length);
   const floodTimeSec = 180 + (seed % 5) * 60;
   return { requests, startShapeIndex, floodTimeSec };
 }
@@ -224,14 +229,17 @@ function findIntersectingMovingTruck(trucks: Truck[], shape: FloodShape): boolea
 function runReliefSwarmVariation(
   variation: GeneratedVariation,
   snapshot: RouteSnapshot,
-  weather: WeatherSnapshot | null
+  weather: WeatherSnapshot | null,
+  scenario?: ScenarioPack
 ): SingleRunResult {
   const simSecTotal = 5400; // 90 sim min
   const dt = 10;
+  const baseRequests = scenario ? scenario.requests : SCENARIO_REQUESTS;
+  const floodShapes = scenario ? scenario.floodShapes : SAVED_FLOOD_SHAPES;
   let state: SimulationState = {
-    ...createInitialSimulationState(),
+    ...createInitialSimulationState(scenario),
     runState: 'running',
-    triggeredRequestIds: SCENARIO_REQUESTS.map((r) => r.id),
+    triggeredRequestIds: baseRequests.map((r) => r.id),
   };
   const triggered = new Set<string>();
   let floodInjected = false;
@@ -277,19 +285,19 @@ function runReliefSwarmVariation(
         ...state,
         sites: nextSites,
         orders: nextOrders,
-        triggeredRequestIds: SCENARIO_REQUESTS.map((r) => r.id),
+        triggeredRequestIds: baseRequests.map((r) => r.id),
       };
     }
 
-    state = stepSimulation(state, dt, snapshot, weather);
+    state = stepSimulation(state, dt, snapshot, weather, null, null, baseRequests);
     while (state.commanderQueue.length > 0) {
       state = tickCommanderQueue(state, 20);
     }
 
     // Conditional flood injection: first tick >= floodTimeSec where current shape hits a moving truck;
     // if none within 10 sim min, rotate to the next saved shape.
-    if (!floodInjected && t >= variation.floodTimeSec) {
-      const candidateShape = SAVED_FLOOD_SHAPES[shapeIdx];
+    if (!floodInjected && t >= variation.floodTimeSec && floodShapes.length > 0) {
+      const candidateShape = floodShapes[shapeIdx % floodShapes.length];
       if (findIntersectingMovingTruck(state.trucks, candidateShape)) {
         floodInjected = true;
         const flood: ActiveFlood = {
@@ -305,7 +313,7 @@ function runReliefSwarmVariation(
           state = tickCommanderQueue(state, 20);
         }
       } else if (t - windowStartSec >= 600) {
-        shapeIdx = (shapeIdx + 1) % SAVED_FLOOD_SHAPES.length;
+        shapeIdx = (shapeIdx + 1) % floodShapes.length;
         windowStartSec = t;
       }
     }
@@ -326,18 +334,20 @@ function runReliefSwarmVariation(
 function runBaselineVariation(
   policy: 'normal_dispatch' | 'greedy_priority',
   variation: GeneratedVariation,
-  snapshot: RouteSnapshot
+  snapshot: RouteSnapshot,
+  scenario?: ScenarioPack
 ): SingleRunResult {
   const simSecTotal = 5400;
   const dt = 10;
+  const floodShapes = scenario ? scenario.floodShapes : SAVED_FLOOD_SHAPES;
 
-  const suppliers: RegionalSupplier[] = INITIAL_SUPPLIERS.map((s) => ({
+  const suppliers: RegionalSupplier[] = (scenario ? scenario.suppliers : INITIAL_SUPPLIERS).map((s) => ({
     ...s,
     stock: { ...s.stock },
     reserved: { ...s.reserved },
     initialStock: { ...s.initialStock },
   }));
-  const sites: ReliefSite[] = INITIAL_SITES.map((s) => ({
+  const sites: ReliefSite[] = (scenario ? scenario.sites : INITIAL_SITES).map((s) => ({
     ...s,
     needs: { ...s.needs },
     delivered: { ...s.delivered },
@@ -347,7 +357,7 @@ function runBaselineVariation(
       legPenaltyApplied?: boolean;
       abortedCooldown?: Set<string>;
     }
-  > = INITIAL_TRUCKS.map((t) => ({
+  > = (scenario ? scenario.trucks : INITIAL_TRUCKS).map((t) => ({
     ...t,
     cargo: { ...t.cargo },
     stops: [],
@@ -428,8 +438,8 @@ function runBaselineVariation(
       }
     }
 
-    if (activeFloods.length === 0 && t >= variation.floodTimeSec) {
-      const candidateShape = SAVED_FLOOD_SHAPES[shapeIdx];
+    if (activeFloods.length === 0 && t >= variation.floodTimeSec && floodShapes.length > 0) {
+      const candidateShape = floodShapes[shapeIdx % floodShapes.length];
       if (findIntersectingMovingTruck(trucks, candidateShape)) {
         activeFloods.push({
           id: `bench_fl_${candidateShape.id}_${t}`,
@@ -440,7 +450,7 @@ function runBaselineVariation(
           createdAtSimSec: t,
         });
       } else if (t - windowStartSec >= 600) {
-        shapeIdx = (shapeIdx + 1) % SAVED_FLOOD_SHAPES.length;
+        shapeIdx = (shapeIdx + 1) % floodShapes.length;
         windowStartSec = t;
       }
     }
@@ -741,13 +751,16 @@ export function runHeadlessBenchmark(
   snapshot: RouteSnapshot,
   weather: WeatherSnapshot | null,
   runCount = 30,
-  onProgress?: (completed: number, total: number) => void
+  onProgress?: (completed: number, total: number) => void,
+  scenario?: ScenarioPack
 ): BenchmarkReport {
-  const headlineVariation = buildVariation(0);
+  const baseRequests = scenario ? scenario.requests : SCENARIO_REQUESTS;
+  const floodShapes = scenario ? scenario.floodShapes : SAVED_FLOOD_SHAPES;
+  const headlineVariation = buildVariation(0, baseRequests, floodShapes);
   const headline = {
-    normal: runBaselineVariation('normal_dispatch', headlineVariation, snapshot),
-    greedy: runBaselineVariation('greedy_priority', headlineVariation, snapshot),
-    reliefSwarm: runReliefSwarmVariation(headlineVariation, snapshot, weather),
+    normal: runBaselineVariation('normal_dispatch', headlineVariation, snapshot, scenario),
+    greedy: runBaselineVariation('greedy_priority', headlineVariation, snapshot, scenario),
+    reliefSwarm: runReliefSwarmVariation(headlineVariation, snapshot, weather, scenario),
   };
 
   const normalRuns: SingleRunResult[] = [];
@@ -755,10 +768,10 @@ export function runHeadlessBenchmark(
   const swarmRuns: SingleRunResult[] = [];
 
   for (let seed = 1; seed <= runCount; seed += 1) {
-    const variation = buildVariation(seed);
-    normalRuns.push(runBaselineVariation('normal_dispatch', variation, snapshot));
-    greedyRuns.push(runBaselineVariation('greedy_priority', variation, snapshot));
-    swarmRuns.push(runReliefSwarmVariation(variation, snapshot, weather));
+    const variation = buildVariation(seed, baseRequests, floodShapes);
+    normalRuns.push(runBaselineVariation('normal_dispatch', variation, snapshot, scenario));
+    greedyRuns.push(runBaselineVariation('greedy_priority', variation, snapshot, scenario));
+    swarmRuns.push(runReliefSwarmVariation(variation, snapshot, weather, scenario));
     onProgress?.(seed, runCount);
   }
 

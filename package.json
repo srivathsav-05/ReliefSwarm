@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "prefetch": "tsx scripts/prefetch.ts",
+    "build-scenario": "tsx scripts/buildScenario.ts",
     "test": "vitest run",
     "typecheck": "tsc -b",
     "test:watch": "vitest",

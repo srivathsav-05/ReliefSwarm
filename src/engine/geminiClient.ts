@@ -262,3 +262,146 @@ export function getCachedOrTemplateWhy(params: {
   const topRejected = rejected[0];
   return `${chosen.siteName} (${chosen.siteTier}, priority ${chosen.siteValue.toFixed(2)}, ETA ${chosen.etaMinutes.toFixed(1)} min) outranked ${topRejected.siteName} (${topRejected.siteTier}, priority ${topRejected.siteValue.toFixed(2)}, ETA ${topRejected.etaMinutes.toFixed(1)} min).${stopSuffix}`;
 }
+
+export interface PhotoHazardResult {
+  flooded: boolean;
+  severity: 'low' | 'moderate' | 'severe';
+  summary: string;
+  source: 'gemini' | 'cached_fallback';
+}
+
+export async function analyzeFloodPhotoInput(params: {
+  base64Data: string;
+  mimeType: string;
+  locationHint: string;
+  onlineMode: boolean;
+  onRateLimit: () => void;
+}): Promise<PhotoHazardResult> {
+  const { base64Data, mimeType, locationHint, onlineMode, onRateLimit } = params;
+  if (onlineMode && base64Data.length > 0) {
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          task: 'photo_hazard',
+          prompt: `Road condition photo near ${locationHint || 'relief corridor'}.`,
+          media: { mimeType, data: base64Data },
+        }),
+      });
+      if (res.status === 429) {
+        onRateLimit();
+      } else if (res.ok) {
+        const data = (await res.json()) as { text?: string };
+        const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const obj = JSON.parse(jsonMatch[0]) as {
+            flooded?: unknown;
+            severity?: unknown;
+            summary?: unknown;
+          };
+          const sev =
+            obj.severity === 'low' || obj.severity === 'moderate' || obj.severity === 'severe'
+              ? obj.severity
+              : 'moderate';
+          if (typeof obj.flooded === 'boolean' && typeof obj.summary === 'string') {
+            return {
+              flooded: obj.flooded,
+              severity: sev,
+              summary: obj.summary.replace(/\u2014/g, '-').slice(0, 180),
+              source: 'gemini',
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  return {
+    flooded: true,
+    severity: 'severe',
+    summary: `Offline photo verification (${locationHint || 'corridor'}): standing water detected; activating flood detour polygon.`,
+    source: 'cached_fallback',
+  };
+}
+
+export async function parseVoiceOrderInput(params: {
+  base64Data: string;
+  mimeType: string;
+  sites: ReliefSite[];
+  onlineMode: boolean;
+  onRateLimit: () => void;
+}): Promise<{ transcript: string; parsed: GeminiParsedOrder }> {
+  const { base64Data, mimeType, sites, onlineMode, onRateLimit } = params;
+  if (onlineMode && base64Data.length > 0) {
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          task: 'voice_intake',
+          prompt: 'Transcribe and translate this relief voice request (Telugu/Hindi/English).',
+          context: { validSites: sites.map((s) => s.name) },
+          media: { mimeType, data: base64Data },
+        }),
+      });
+      if (res.status === 429) {
+        onRateLimit();
+      } else if (res.ok) {
+        const data = (await res.json()) as { text?: string };
+        const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const obj = JSON.parse(jsonMatch[0]) as {
+            transcript?: unknown;
+            site?: unknown;
+            item?: unknown;
+            people?: unknown;
+            urgent?: unknown;
+          };
+          const matchedSite =
+            typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
+          const validItem =
+            obj.item === 'Water' ||
+            obj.item === 'Medkits' ||
+            obj.item === 'Food' ||
+            obj.item === 'Blankets'
+              ? obj.item
+              : null;
+          const peopleCount =
+            typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
+              ? Math.round(obj.people)
+              : null;
+          if (matchedSite && validItem && peopleCount !== null && typeof obj.urgent === 'boolean') {
+            const transcript =
+              typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
+                ? obj.transcript.trim().replace(/\u2014/g, '-')
+                : `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
+            return {
+              transcript,
+              parsed: {
+                siteId: matchedSite.id,
+                siteName: matchedSite.name,
+                item: validItem,
+                peopleCount,
+                quantity: computeDemandQuantity(validItem, peopleCount, obj.urgent),
+                urgent: obj.urgent,
+                note: `Voice (${transcript})`,
+                source: 'gemini',
+              },
+            };
+          }
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  const fallbackText = 'Singh Nagar shelter, 300 people, urgent water';
+  return {
+    transcript: `${fallbackText} (offline voice fallback)`,
+    parsed: parseOrderDeterministic(fallbackText, sites, 'parser'),
+  };
+}

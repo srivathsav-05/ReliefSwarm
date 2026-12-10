@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CommanderDock } from './components/CommanderDock';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { EventPickerModal, type ScenarioChoiceId } from './components/EventPickerModal';
 import { FooterBar } from './components/FooterBar';
 import { MapView } from './components/MapView';
 import { RightPanel, type PanelTab } from './components/RightPanel';
@@ -9,7 +10,12 @@ import { DEMO_FLOOD_SHAPE_ID, shouldTriggerDemoFlood } from './data/demoFlood';
 import { SAVED_FLOOD_SHAPES } from './data/floodShapes';
 import { runHeadlessBenchmark, type BenchmarkReport } from './engine/benchmark';
 import { resolveOnlineFloodReroute } from './engine/floodReroute';
-import { parseReliefNeedInput } from './engine/geminiClient';
+import {
+  analyzeFloodPhotoInput,
+  parseReliefNeedInput,
+  parseVoiceOrderInput,
+} from './engine/geminiClient';
+import { fetchLiveHazardsFeed } from './engine/liveHazards';
 import {
   addAdHocOrder,
   applyInjectedFlood,
@@ -28,6 +34,7 @@ import type {
   LngLat,
   RouteOption,
   RouteSnapshot,
+  ScenarioPack,
   SimulationState,
   WeatherHazardReading,
   WeatherSnapshot,
@@ -57,6 +64,11 @@ export function App() {
   } | null>(null);
   const [autoPlayActive, setAutoPlayActive] = useState(false);
   const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
+  const [scenarioChoice, setScenarioChoice] = useState<ScenarioChoiceId>('vijayawada-scripted');
+  const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
+  const [eventPickerOpen, setEventPickerOpen] = useState(true);
+  const [loadingReplay, setLoadingReplay] = useState(false);
+  const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
   // Screen-reader announcements for events that need attention (not every feed line).
   const [srAlert, setSrAlert] = useState('');
   const [srStatus, setSrStatus] = useState('');
@@ -64,6 +76,10 @@ export function App() {
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
+  const vijayawadaSnapshotRef = useRef<RouteSnapshot | null>(null);
+  const vijayawadaWeatherRef = useRef<WeatherSnapshot | null>(null);
+  const activeScenarioRef = useRef<ScenarioPack | null>(null);
+  activeScenarioRef.current = activeScenario;
   const geminiCacheRef = useRef<GeminiCacheSnapshot | null>(null);
   const liveWeatherRef = useRef<WeatherHazardReading[] | null>(null);
   const autoPlayRef = useRef(false);
@@ -83,6 +99,7 @@ export function App() {
           throw new Error('Empty route snapshot');
         }
         snapshotRef.current = data;
+        vijayawadaSnapshotRef.current = data;
         setSnapshot(data);
         setRoutesStatus('ready');
       })
@@ -97,7 +114,10 @@ export function App() {
     fetch('/cache/weather_2024-08-31.json')
       .then((res) => (res.ok ? (res.json() as Promise<WeatherSnapshot>) : null))
       .then((data) => {
-        if (active && data) weatherRef.current = data;
+        if (active && data) {
+          weatherRef.current = data;
+          vijayawadaWeatherRef.current = data;
+        }
       })
       .catch(() => undefined);
 
@@ -167,7 +187,13 @@ export function App() {
       worker.onerror = () => {
         worker.terminate();
         if (workerRef.current === worker) workerRef.current = null;
-        const report = runHeadlessBenchmark(snapshotRef.current!, weatherRef.current, 30);
+        const report = runHeadlessBenchmark(
+          snapshotRef.current!,
+          weatherRef.current,
+          30,
+          undefined,
+          activeScenarioRef.current ?? undefined
+        );
         setBenchmarkReport(report);
         setBenchmarkRunning(false);
         setBenchmarkProgress(null);
@@ -176,13 +202,20 @@ export function App() {
         snapshot: snapshotRef.current,
         weather: weatherRef.current,
         runCount: 30,
+        scenario: activeScenarioRef.current ?? undefined,
       });
       return;
     }
 
     window.setTimeout(() => {
       try {
-        const report = runHeadlessBenchmark(snapshotRef.current!, weatherRef.current, 30);
+        const report = runHeadlessBenchmark(
+          snapshotRef.current!,
+          weatherRef.current,
+          30,
+          undefined,
+          activeScenarioRef.current ?? undefined
+        );
         setBenchmarkReport(report);
       } finally {
         setBenchmarkRunning(false);
@@ -216,7 +249,8 @@ export function App() {
             snapshotRef.current,
             weatherRef.current,
             onlineMode && liveWeatherEnabled ? liveWeatherRef.current : null,
-            geminiCacheRef.current
+            geminiCacheRef.current,
+            activeScenarioRef.current?.requests
           );
 
           // Conditional Auto-Play demo flood trigger: works at ANY sim speed (1x..10x)
@@ -272,10 +306,85 @@ export function App() {
     }));
   };
 
+  const handleSelectScenario = async (choice: ScenarioChoiceId) => {
+    setAutoPlayActive(false);
+    setAutoPlayStage(null);
+    setBenchmarkReport(null);
+    setLastIntakeNotice(null);
+
+    if (choice === 'vijayawada-scripted' || choice === 'live-andhra') {
+      setScenarioChoice(choice);
+      setActiveScenario(null);
+      activeScenarioRef.current = null;
+      if (vijayawadaSnapshotRef.current) {
+        snapshotRef.current = vijayawadaSnapshotRef.current;
+        setSnapshot(vijayawadaSnapshotRef.current);
+        setRoutesStatus('ready');
+      }
+      if (vijayawadaWeatherRef.current) {
+        weatherRef.current = vijayawadaWeatherRef.current;
+      }
+      const fresh = createInitialSimulationState();
+      if (choice === 'live-andhra') {
+        setOnlineMode(true);
+        setLiveWeatherEnabled(true);
+        const pts = (vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          lat: p.lat,
+          lng: p.lng,
+        }));
+        setLoadingReplay(true);
+        try {
+          const live = await fetchLiveHazardsFeed({
+            points: pts.length > 0 ? pts : [{ id: 'vja', name: 'Vijayawada', lat: 16.5062, lng: 80.648 }],
+            centerLat: 16.5062,
+            centerLng: 80.648,
+          });
+          if (live.weatherReadings.length > 0) {
+            liveWeatherRef.current = live.weatherReadings;
+            fresh.weatherReadings = live.weatherReadings;
+          }
+          fresh.weatherSourceLabel = `Live: Open-Meteo + GloFAS (${live.riverDischargeM3s} m3/s) + GDACS (${live.gdacsEvents.length})`;
+          setLiveStatusText(live.summaryText);
+        } finally {
+          setLoadingReplay(false);
+        }
+      } else {
+        setLiveStatusText(null);
+      }
+      setSimState(fresh);
+      setEventPickerOpen(false);
+      return;
+    }
+
+    setLoadingReplay(true);
+    try {
+      const res = await fetch(`/cache/scenarios/${choice}.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const pack = (await res.json()) as ScenarioPack;
+      setScenarioChoice(choice);
+      setActiveScenario(pack);
+      activeScenarioRef.current = pack;
+      snapshotRef.current = pack.routes;
+      weatherRef.current = pack.weather;
+      setSnapshot(pack.routes);
+      setRoutesStatus('ready');
+      setSimState(createInitialSimulationState(pack));
+      setActiveTab('data');
+      setEventPickerOpen(false);
+    } catch (err) {
+      console.error('Failed to load replay scenario:', err);
+      setSrAlert('Replay scenario snapshot failed to load.');
+    } finally {
+      setLoadingReplay(false);
+    }
+  };
+
   const handleReset = () => {
     setAutoPlayActive(false);
     setAutoPlayStage(null);
-    setSimState(createInitialSimulationState());
+    setSimState(createInitialSimulationState(activeScenarioRef.current ?? undefined));
     setLastIntakeNotice(null);
   };
 
@@ -286,7 +395,7 @@ export function App() {
       setAutoPlayStage(null);
       return;
     }
-    const fresh = createInitialSimulationState();
+    const fresh = createInitialSimulationState(activeScenarioRef.current ?? undefined);
     fresh.runState = 'running';
     fresh.speedMultiplier = 5;
     setSimState(fresh);
@@ -346,7 +455,8 @@ export function App() {
   };
 
   const handleInjectSavedFlood = (shapeId: string) => {
-    const shape = SAVED_FLOOD_SHAPES.find((s) => s.id === shapeId);
+    const pool = activeScenario?.floodShapes ?? SAVED_FLOOD_SHAPES;
+    const shape = pool.find((s) => s.id === shapeId);
     if (!shape) return;
     const flood: ActiveFlood = {
       id: `fl_${shape.id}_${Date.now()}`,
@@ -394,6 +504,46 @@ export function App() {
     setLastIntakeNotice(
       `Added order (${parsed.source}): ${parsed.siteName}, ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''})`
     );
+  };
+
+  const handleSubmitVoiceAudio = async (base64Data: string, mimeType: string) => {
+    const { transcript, parsed } = await parseVoiceOrderInput({
+      base64Data,
+      mimeType,
+      sites: simState.sites,
+      onlineMode: onlineMode && !rateLimited,
+      onRateLimit: () => setRateLimited(true),
+    });
+    setSimState((prev) => addAdHocOrder(prev, parsed));
+    setLastIntakeNotice(
+      `Voice order (${parsed.source}): "${transcript}" -> ${parsed.siteName}, ${parsed.quantity} ${parsed.item}`
+    );
+  };
+
+  const handleSubmitFloodPhoto = async (
+    base64Data: string,
+    mimeType: string,
+    fileName: string
+  ) => {
+    const targetShape = (activeScenario?.floodShapes ?? SAVED_FLOOD_SHAPES)[0];
+    const analysis = await analyzeFloodPhotoInput({
+      base64Data,
+      mimeType,
+      locationHint: targetShape?.name ?? fileName,
+      onlineMode: onlineMode && !rateLimited,
+      onRateLimit: () => setRateLimited(true),
+    });
+    if (analysis.flooded && targetShape) {
+      await triggerFloodWithOptionalOnlineRouting({
+        id: `fl_photo_${Date.now()}`,
+        name: `Photo: ${targetShape.name}`,
+        source: 'saved',
+        shapeId: targetShape.id,
+        polygon: targetShape.polygon,
+        createdAtSimSec: simState.simTimeSec,
+      });
+    }
+    setLastIntakeNotice(`Photo-to-Reroute (${analysis.source}): ${analysis.summary}`);
   };
 
   const routeCount = snapshot ? Object.keys(snapshot.pairs).length : 0;
@@ -446,6 +596,14 @@ export function App() {
         autoPlayActive={autoPlayActive}
         benchmarkRunning={benchmarkRunning}
         benchmarkProgress={benchmarkProgress}
+        scenarioLabel={
+          activeScenario
+            ? 'Nellore (Replay 2023)'
+            : scenarioChoice === 'live-andhra'
+              ? 'Live: Andhra Hazards'
+              : 'Vijayawada (Simulated)'
+        }
+        onOpenEventPicker={() => setEventPickerOpen(true)}
         onStartPause={handleStartPause}
         onReset={handleReset}
         onSpeedChange={handleSpeedChange}
@@ -480,6 +638,9 @@ export function App() {
               }
               onlineMode={onlineMode}
               injectFloodOpen={injectFloodOpen}
+              mapCenter={activeScenario?.mapCenter}
+              mapZoom={activeScenario?.mapZoom}
+              floodShapes={activeScenario?.floodShapes}
               onCloseInjectFlood={() => setInjectFloodOpen(false)}
               onInjectSavedFlood={handleInjectSavedFlood}
               onInjectDrawnFlood={handleInjectDrawnFlood}
@@ -503,6 +664,11 @@ export function App() {
               activeTab={activeTab}
               onTabChange={setActiveTab}
               autoPlayStage={autoPlayStage}
+              dataSources={activeScenario?.dataSources}
+              dischargeTimeline={activeScenario?.dischargeTimeline}
+              onSubmitVoiceAudio={handleSubmitVoiceAudio}
+              onSubmitFloodPhoto={handleSubmitFloodPhoto}
+              liveStatusText={liveStatusText}
             />
           </ErrorBoundary>
         </div>
@@ -513,12 +679,25 @@ export function App() {
         onResolve={handleCommanderResolve}
       />
 
+      <EventPickerModal
+        open={eventPickerOpen}
+        currentChoice={scenarioChoice}
+        loadingReplay={loadingReplay}
+        onSelect={(choice) => void handleSelectScenario(choice)}
+        onClose={() => setEventPickerOpen(false)}
+      />
+
       <FooterBar
         routeCount={routeCount}
         routeProvider={routeProvider}
         routesStatus={routesStatus}
         onlineMode={onlineMode}
         rateLimited={rateLimited}
+        scenarioFooterText={
+          activeScenario
+            ? 'Census 2011 + Open-Meteo (2023) + GloFAS + OSM Overpass | Fleet & stock: Simulated'
+            : undefined
+        }
       />
     </div>
   );

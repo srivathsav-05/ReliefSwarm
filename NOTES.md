@@ -59,3 +59,17 @@
 
 ### Conditional Auto-Play Demo
 - `src/data/demoFlood.ts` triggers `flood_jakkapudi_link` on the first tick at or after `330 s` where `Truck 2` is actively en route on an intersecting leg (verified at both `1x` and `10x` speeds), reroutes live, and launches the 30-run Benchmark Scoreboard in the Web Worker.
+
+## Phase 4: Real Data Layer & Nellore Replay (`nellore-2023-michaung`)
+- **`npm run build-scenario -- --district nellore --event nellore-2023-michaung`** (`scripts/buildScenario.ts`) builds `public/cache/scenarios/nellore-2023-michaung.json` (`81` ORS road pairs, `7` sites, `17` wave requests) so Replay mode makes zero live calls.
+- **Real Inputs**: Official Census India 2011 mandal populations (`Indukurpet 58,543`, `Kovur 76,598`, `Buchireddipalem 78,470`, `Kodavalur 48,820`, `Muthukur 58,003`), Open-Meteo Archive hourly rainfall (`2023-12-03` to `2023-12-06`, Cyclone Michaung, peak 24h `195.7 mm`), Open-Meteo Flood API GloFAS discharge (`5,356.97 m3/s` at Kovur), and OpenStreetMap Overpass hospitals (`GGH Nellore (OSM)`, `Narayana Medical Relief Hospital (OSM)`).
+- **Demand Model (`src/config/demand.ts`)**: `computeExposedPopulationEstimate` derives `exposedPopulation` (labeled `estimate`) and `severity` from rainfall + GloFAS thresholds; `computeSiteValue` incorporates `severity` so cut-off/high-severity areas are not starved by raw population alone.
+- **Event Picker & Data Panel**: Clean start-screen mode selector (`EventPickerModal.tsx`) + `Data` tab in `RightPanel.tsx` displaying source/year on every real dataset, `estimate` tags on exposure/needs, and `Simulated` tags on fleet & supplier stock.
+
+## Phase 5 & 6 (Bonus): Live Hazards, Photo-to-Reroute & Voice Intake
+- **Live Mode (`src/engine/liveHazards.ts`)**: Fetches live Open-Meteo current rainfall, GloFAS river discharge, and GDACS active alerts (`FL,TC`), with automatic cached fallback.
+- **Photo-to-Reroute**: `/api/gemini` (`task: "photo_hazard"`) analyzes uploaded road photos via Gemini Vision (or offline fallback) and triggers flood polygon rerouting.
+- **Record Voice (`MediaRecorder` -> `/api/gemini` `task: "voice_intake"`)**: Captures voice requests in Telugu, Hindi, or English, transcribes/extracts `{ site, item, people, urgent }`, and computes exact unit quantities deterministically.
+
+## Phase 7: Submission Polish
+- Added `DEMO_SCRIPT.md` (3-minute judge walkthrough), `TEST_RESULTS.md`, and `README.md`.

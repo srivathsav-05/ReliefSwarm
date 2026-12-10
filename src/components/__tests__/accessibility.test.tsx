@@ -134,7 +134,7 @@ describe('RightPanel accessibility', () => {
   it('implements the ARIA tabs pattern with arrow-key navigation', () => {
     render(<PanelHarness state={createInitialSimulationState()} />);
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(4);
+    expect(tabs).toHaveLength(5);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(tabs[1].getAttribute('tabindex')).toBe('-1');
 
@@ -154,10 +154,10 @@ describe('RightPanel accessibility', () => {
   });
 
   it('maps keys to tabs with wrap-around', () => {
-    expect(nextTabForKey('overview', 'ArrowLeft')).toBe('benchmark');
-    expect(nextTabForKey('benchmark', 'ArrowRight')).toBe('overview');
+    expect(nextTabForKey('overview', 'ArrowLeft')).toBe('data');
+    expect(nextTabForKey('data', 'ArrowRight')).toBe('overview');
     expect(nextTabForKey('orders', 'Home')).toBe('overview');
-    expect(nextTabForKey('orders', 'End')).toBe('benchmark');
+    expect(nextTabForKey('orders', 'End')).toBe('data');
     expect(nextTabForKey('orders', 'a')).toBeNull();
   });
 });

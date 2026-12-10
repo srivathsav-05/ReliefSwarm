@@ -4,6 +4,7 @@ interface FooterBarProps {
   routesStatus: 'loading' | 'ready' | 'error';
   onlineMode: boolean;
   rateLimited: boolean;
+  scenarioFooterText?: string;
 }
 
 export function FooterBar({
@@ -12,6 +13,7 @@ export function FooterBar({
   routesStatus,
   onlineMode,
   rateLimited,
+  scenarioFooterText,
 }: FooterBarProps) {
   let rightText = 'Offline mode: Loading snapshot';
   let rightTone = 'text-on-surface-muted';
@@ -32,7 +34,8 @@ export function FooterBar({
   return (
     <footer className="h-7 shrink-0 bg-surface-panel border-t border-outline px-grid-2 flex items-center justify-between gap-grid-2">
       <span className="font-label text-label-sm text-on-surface-muted truncate">
-        Simulated scenario data: trucks, stock, sites, and requests are simulated.
+        {scenarioFooterText ??
+          'Simulated scenario data: trucks, stock, sites, and requests are simulated.'}
       </span>
       <span role="status" className={`font-mono text-mono-sm shrink-0 ${rightTone}`}>
         {rightText}

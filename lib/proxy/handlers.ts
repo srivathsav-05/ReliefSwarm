@@ -12,8 +12,19 @@ export const MAX_AVOID_POLYGONS = 10;
 export const MAX_PROMPT_CHARS = 500;
 export const MAX_CONTEXT_CHARS = 4000;
 export const MAX_BODY_BYTES = 64 * 1024;
-export const GEMINI_TASKS = ['parse_order', 'decision_why', 'advisory'] as const;
+export const MAX_MEDIA_BODY_BYTES = 1_500_000;
+export const GEMINI_TASKS = ['parse_order', 'decision_why', 'advisory', 'photo_hazard', 'voice_intake'] as const;
 export type GeminiTask = (typeof GEMINI_TASKS)[number];
+const ALLOWED_MEDIA_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'audio/webm',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'audio/mpeg',
+]);
 
 export interface ProxyResponse {
   status: number;
@@ -46,11 +57,12 @@ export function extractClientIp(headers: HeaderMap): string {
 // Parses a request body that may arrive as a string or an already-parsed object.
 // Never throws: malformed or oversized input becomes a 400 instead of a 500.
 export function parseJsonBody(
-  raw: unknown
+  raw: unknown,
+  maxBytes = MAX_BODY_BYTES
 ): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: {} };
   if (typeof raw === 'string') {
-    if (raw.length > MAX_BODY_BYTES) return { ok: false, error: 'Request body too large' };
+    if (raw.length > maxBytes) return { ok: false, error: 'Request body too large' };
     try {
       const parsed: unknown = JSON.parse(raw);
       return isPlainObject(parsed)
@@ -135,7 +147,13 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
 }
 
 export type GeminiValidation =
-  | { ok: true; task: GeminiTask; prompt: string; context: Record<string, unknown> | null }
+  | {
+      ok: true;
+      task: GeminiTask;
+      prompt: string;
+      context: Record<string, unknown> | null;
+      media: { mimeType: string; data: string } | null;
+    }
   | { ok: false; error: string };
 
 export function validateGeminiBody(body: Record<string, unknown>): GeminiValidation {
@@ -159,7 +177,22 @@ export function validateGeminiBody(body: Record<string, unknown>): GeminiValidat
     }
     context = body.context;
   }
-  return { ok: true, task: task as GeminiTask, prompt, context };
+
+  let media: { mimeType: string; data: string } | null = null;
+  if (body.media !== undefined && body.media !== null) {
+    if (task !== 'photo_hazard' && task !== 'voice_intake') {
+      return { ok: false, error: 'media is only allowed for photo_hazard or voice_intake' };
+    }
+    if (!isPlainObject(body.media)) return { ok: false, error: 'media must be an object' };
+    const mimeType = typeof body.media.mimeType === 'string' ? body.media.mimeType.split(';')[0].trim() : '';
+    const data = typeof body.media.data === 'string' ? body.media.data.trim() : '';
+    if (!ALLOWED_MEDIA_MIMES.has(mimeType) || data.length < 8 || data.length > MAX_MEDIA_BODY_BYTES) {
+      return { ok: false, error: 'Invalid or oversized media payload' };
+    }
+    media = { mimeType, data };
+  }
+
+  return { ok: true, task: task as GeminiTask, prompt, context, media };
 }
 
 function getEnvVar(name: string): string | undefined {
@@ -240,6 +273,10 @@ const SYSTEM_INSTRUCTIONS: Record<GeminiTask, string> = {
     'Write one concise plain-English sentence explaining the dispatch using ONLY the numbers in Context JSON and the words "ETA" and "priority". Never use the word "cost" in prose. No em dashes.',
   advisory:
     'Write a 1-2 sentence operational advisory for the Human Commander popup using only the supplied metrics. No em dashes.',
+  photo_hazard:
+    'Analyze the uploaded road photo and return ONLY strict JSON: { "flooded": boolean, "severity": "low"|"moderate"|"severe", "summary": string }. Never invent coordinates or em dashes.',
+  voice_intake:
+    'Transcribe/translate this Telugu, Hindi, or English voice relief request and return ONLY strict JSON: { "transcript": string, "site": string, "item": "Water"|"Medkits"|"Food"|"Blankets", "people": integer, "urgent": boolean }. Never output quantity.',
 };
 
 // Field text is wrapped in tags and declared as data, so instructions typed into
@@ -266,7 +303,10 @@ export async function handleGeminiProxy(params: {
   apiKey?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ProxyResponse> {
-  const parsed = parseJsonBody(params.body);
+  const isMediaPayload =
+    typeof params.body === 'string' &&
+    (params.body.includes('"photo_hazard"') || params.body.includes('"voice_intake"'));
+  const parsed = parseJsonBody(params.body, isMediaPayload ? MAX_MEDIA_BODY_BYTES : MAX_BODY_BYTES);
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
   const input = validateGeminiBody(parsed.value);
   if (!input.ok) return { status: 400, body: { error: input.error } };
@@ -281,6 +321,10 @@ export async function handleGeminiProxy(params: {
 
   const doFetch = params.fetchImpl ?? fetch;
   const promptText = buildGeminiPrompt(input.task, input.prompt, input.context);
+  const parts: Array<Record<string, unknown>> = [{ text: promptText }];
+  if (input.media) {
+    parts.push({ inlineData: { mimeType: input.media.mimeType, data: input.media.data } });
+  }
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
 
   for (const model of models) {
@@ -292,7 +336,7 @@ export async function handleGeminiProxy(params: {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: promptText }] }],
+            contents: [{ parts }],
             generationConfig: { temperature: 0.2, maxOutputTokens: 256 },
           }),
           signal: AbortSignal.timeout(10_000),

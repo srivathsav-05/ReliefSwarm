@@ -1,21 +1,26 @@
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
   CloudRain,
+  Mic,
   Package,
   Send,
   ShieldCheck,
+  Square,
   Truck as TruckIcon,
 } from 'lucide-react';
-import { useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { UNIT_DEFINITIONS } from '../config/demand';
 import type { BenchmarkReport, MetricStats } from '../engine/benchmark';
 import { formatSimTime } from '../engine/simulator';
 import type {
   AgentRole,
+  DischargePoint,
   OrderStatus,
   RegionalSupplier,
   ReliefOrder,
+  ScenarioDataSource,
   SimulationState,
 } from '../types/domain';
 import { SUPPLY_ITEMS } from '../types/domain';
@@ -34,11 +39,16 @@ interface RightPanelProps {
   activeTab: PanelTab;
   onTabChange: (tab: PanelTab) => void;
   autoPlayStage: string | null;
+  dataSources?: ScenarioDataSource[];
+  dischargeTimeline?: DischargePoint[];
+  onSubmitVoiceAudio?: (base64Data: string, mimeType: string) => Promise<void>;
+  onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
+  liveStatusText?: string | null;
 }
 
-export type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark';
+export type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark' | 'data';
 
-const TAB_ORDER: PanelTab[] = ['overview', 'orders', 'suppliers', 'benchmark'];
+const TAB_ORDER: PanelTab[] = ['overview', 'orders', 'suppliers', 'benchmark', 'data'];
 
 // WAI-ARIA tabs pattern: Left/Right/Home/End move between tabs.
 export function nextTabForKey(current: PanelTab, key: string): PanelTab | null {
@@ -175,6 +185,11 @@ export function RightPanel({
   activeTab,
   onTabChange,
   autoPlayStage,
+  dataSources,
+  dischargeTimeline,
+  onSubmitVoiceAudio,
+  onSubmitFloodPhoto,
+  liveStatusText,
 }: RightPanelProps) {
   const [decisionIdx, setDecisionIdx] = useState(0);
   const [needText, setNeedText] = useState('');
@@ -201,6 +216,69 @@ export function RightPanel({
     e.preventDefault();
     onTabChange(next);
     document.getElementById(`panel-tab-${next}`)?.focus();
+  };
+
+  const [recording, setRecording] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleToggleRecordVoice = async () => {
+    if (!onSubmitVoiceAudio) return;
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      await onSubmitVoiceAudio('', 'audio/webm');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          const b64 = res.includes(',') ? res.split(',')[1] : '';
+          void onSubmitVoiceAudio(b64, recorder.mimeType || 'audio/webm');
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch {
+      await onSubmitVoiceAudio('', 'audio/webm');
+    }
+  };
+
+  const handlePhotoChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onSubmitFloodPhoto) return;
+    setPhotoBusy(true);
+    try {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = typeof reader.result === 'string' ? reader.result : '';
+        const b64 = res.includes(',') ? res.split(',')[1] : '';
+        void onSubmitFloodPhoto(b64, file.type || 'image/jpeg', file.name).finally(() =>
+          setPhotoBusy(false)
+        );
+      };
+      reader.readAsDataURL(file);
+    } catch {
+      setPhotoBusy(false);
+    }
   };
 
   const handleNeedSubmit = async (e: FormEvent) => {
@@ -309,6 +387,7 @@ export function RightPanel({
             { id: 'orders', label: `Orders (${state.orders.length})` },
             { id: 'suppliers', label: `Regional Suppliers (${state.suppliers.length})` },
             { id: 'benchmark', label: 'Benchmark' },
+            { id: 'data', label: 'Data' },
           ] as Array<{ id: PanelTab; label: string }>
         ).map((item) => (
           <button
@@ -376,7 +455,49 @@ export function RightPanel({
                   <Send className="w-3 h-3" />
                   <span>{submitting ? '...' : 'Add'}</span>
                 </button>
+                {onSubmitVoiceAudio && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleRecordVoice()}
+                    aria-pressed={recording}
+                    aria-label={recording ? 'Stop voice recording' : 'Record Voice (Telugu, Hindi, English)'}
+                    title="Record Voice (Telugu / Hindi / English)"
+                    className={`h-8 px-2 rounded-sm border font-label text-label-sm inline-flex items-center gap-1 ${
+                      recording
+                        ? 'bg-danger-container border-danger text-on-danger-container'
+                        : 'bg-surface-panel border-outline-strong text-on-surface-muted hover:text-on-surface'
+                    }`}
+                  >
+                    {recording ? <Square className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                    <span>{recording ? 'Stop' : 'Record Voice'}</span>
+                  </button>
+                )}
+                {onSubmitFloodPhoto && (
+                  <>
+                    <input
+                      ref={photoInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      aria-label="Upload flooded road photo"
+                      onChange={(e) => void handlePhotoChange(e)}
+                    />
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => photoInputRef.current?.click()}
+                      title="Photo-to-Reroute (Gemini Vision)"
+                      className="h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-on-surface-muted hover:text-on-surface font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45"
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>{photoBusy ? '...' : 'Photo'}</span>
+                    </button>
+                  </>
+                )}
               </form>
+              {liveStatusText && (
+                <div className="font-mono text-[10px] text-warning">{liveStatusText}</div>
+              )}
               <p id="report-need-help" className="sr-only">
                 Describe the site, number of people, item and urgency. The engine computes the quantity.
               </p>
@@ -847,6 +968,118 @@ export function RightPanel({
                   </table>
                 </div>
               </>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'data' && (
+          <section className="space-y-grid-2">
+            <div className="font-label text-section-label uppercase text-on-surface-muted">
+              Data Sources & Provenance
+            </div>
+            <div className="space-y-1.5">
+              {(dataSources && dataSources.length > 0
+                ? dataSources
+                : [
+                    {
+                      dataset: 'Vijayawada Sites, Fleet & Regional Suppliers',
+                      source: 'ReliefSwarm Scripted Scenario',
+                      year: '2026',
+                      tag: 'Simulated' as const,
+                      detail: '12 relief sites, 6 trucks, 3 Regional Suppliers',
+                    },
+                    {
+                      dataset: 'Historical Rainfall Replay',
+                      source: 'Open-Meteo Historical Weather Archive',
+                      year: '2024',
+                      tag: 'real' as const,
+                      detail: state.weatherSourceLabel,
+                    },
+                    {
+                      dataset: 'Unit Demand Constants',
+                      source: 'Planning Assumptions (src/config/demand.ts)',
+                      year: '2026',
+                      tag: 'estimate' as const,
+                      detail: 'Water 0.15 can, Food 0.2 kit, Medkits 0.05, Blankets 0.5 per person/day',
+                    },
+                  ]
+              ).map((ds) => (
+                <div
+                  key={ds.dataset}
+                  className="rounded bg-surface border border-outline p-grid-1 space-y-1 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-on-surface">{ds.dataset}</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
+                        ds.tag === 'real'
+                          ? 'bg-success-container text-on-success-container border-success/40'
+                          : ds.tag === 'estimate'
+                            ? 'bg-warning-container text-on-warning-container border-warning/40'
+                            : 'bg-surface-elevated text-on-surface-muted border-outline'
+                      }`}
+                    >
+                      {ds.tag} ({ds.year})
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-primary font-mono">{ds.source}</div>
+                  <div className="text-[11px] text-on-surface-muted">{ds.detail}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="font-label text-section-label uppercase text-on-surface-muted pt-1">
+              Site Populations & Exposure
+            </div>
+            <div className="space-y-1">
+              {state.sites.map((site) => (
+                <div
+                  key={site.id}
+                  className="rounded bg-surface border border-outline px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-on-surface font-medium truncate">{site.name}</div>
+                    <div className="text-on-surface-muted font-mono">
+                      Pop {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
+                    </div>
+                  </div>
+                  <div className="text-right font-mono shrink-0">
+                    {site.exposedPopulation !== undefined ? (
+                      <>
+                        <div className="text-primary">
+                          ~{site.exposedPopulation.toLocaleString()} (estimate)
+                        </div>
+                        <div className="text-on-surface-muted">sev {site.severity ?? 1}</div>
+                      </>
+                    ) : (
+                      <span className="text-on-surface-muted">{site.tier}</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {dischargeTimeline && dischargeTimeline.length > 0 && (
+              <div className="rounded bg-surface border border-outline p-grid-1 space-y-1">
+                <div className="font-label text-section-label uppercase text-on-surface-muted">
+                  Peak GloFAS River Discharge (m3/s, 2023)
+                </div>
+                <div className="grid grid-cols-1 gap-1 text-[11px] font-mono">
+                  {Array.from(new Set(dischargeTimeline.map((d) => d.mandalName))).map((mName) => {
+                    const maxD = Math.max(
+                      ...dischargeTimeline
+                        .filter((d) => d.mandalName === mName)
+                        .map((d) => d.dischargeM3s)
+                    );
+                    return (
+                      <div key={mName} className="flex justify-between">
+                        <span className="text-on-surface-muted">{mName}</span>
+                        <span className="text-on-surface">{maxD.toFixed(1)} m3/s</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </section>
         )}

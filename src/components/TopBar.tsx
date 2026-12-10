@@ -26,6 +26,8 @@ interface TopBarProps {
   autoPlayActive: boolean;
   benchmarkRunning: boolean;
   benchmarkProgress: { completed: number; total: number } | null;
+  scenarioLabel?: string;
+  onOpenEventPicker?: () => void;
   onStartPause: () => void;
   onReset: () => void;
   onSpeedChange: (speed: number) => void;
@@ -51,6 +53,8 @@ export function TopBar({
   autoPlayActive,
   benchmarkRunning,
   benchmarkProgress,
+  scenarioLabel = 'Vijayawada (Simulated)',
+  onOpenEventPicker,
   onStartPause,
   onReset,
   onSpeedChange,
@@ -80,9 +84,20 @@ export function TopBar({
             ReliefSwarm
           </h1>
         </div>
-        <span className="hidden 2xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
-          Vijayawada (Simulated)
-        </span>
+        {onOpenEventPicker ? (
+          <button
+            type="button"
+            onClick={onOpenEventPicker}
+            aria-label="Choose scenario event"
+            className="hidden xl:inline-flex items-center gap-1 font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline hover:border-primary text-on-surface-muted hover:text-on-surface transition-colors"
+          >
+            <span>{scenarioLabel}</span>
+          </button>
+        ) : (
+          <span className="hidden 2xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
+            {scenarioLabel}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-grid-1 flex-wrap justify-end">

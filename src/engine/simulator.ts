@@ -26,6 +26,8 @@ import type {
   ReliefSite,
   RouteOption,
   RouteSnapshot,
+  ScenarioPack,
+  ScenarioRequest,
   SimulationState,
   StockMap,
   Truck,
@@ -92,14 +94,14 @@ export function formatSimTime(totalSeconds: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export function createInitialSimulationState(): SimulationState {
+export function createInitialSimulationState(scenario?: ScenarioPack): SimulationState {
   return {
     runState: 'idle',
     simTimeSec: 0,
     speedMultiplier: 1,
-    suppliers: INITIAL_SUPPLIERS.map(cloneSupplier),
-    sites: INITIAL_SITES.map(cloneSite),
-    trucks: INITIAL_TRUCKS.map(cloneTruck),
+    suppliers: (scenario ? scenario.suppliers : INITIAL_SUPPLIERS).map(cloneSupplier),
+    sites: (scenario ? scenario.sites : INITIAL_SITES).map(cloneSite),
+    trucks: (scenario ? scenario.trucks : INITIAL_TRUCKS).map(cloneTruck),
     orders: [],
     triggeredRequestIds: [],
     decisions: [],
@@ -108,7 +110,9 @@ export function createInitialSimulationState(): SimulationState {
     commanderQueue: [],
     rejectedCooldowns: [],
     weatherReadings: [],
-    weatherSourceLabel: 'Rainfall: Open-Meteo archive, 31 Aug - 2 Sep 2024',
+    weatherSourceLabel: scenario
+      ? scenario.weather.source
+      : 'Rainfall: Open-Meteo archive, 31 Aug - 2 Sep 2024',
     lastWeatherPollSimSec: 0,
     lastUpdateSimSec: 0,
     autonomousDispatches: 0,
@@ -347,7 +351,13 @@ function evaluateTruckOrderOption(
 
   const plannedQty = Math.min(remainingNeed, truck.capacity);
   const waitingMinutes = Math.max(0, (simTimeSec - order.createdAtSimSec) / 60);
-  const siteValue = computeSiteValue(site.tier, site.vulnerable, order.item, waitingMinutes);
+  const siteValue = computeSiteValue(
+    site.tier,
+    site.vulnerable,
+    order.item,
+    waitingMinutes,
+    site.severity ?? 1.0
+  );
   const truckCoords = findNodeCoords(truck.currentLocationId, suppliers, [site], truck);
 
   let best: Omit<CandidateTrip, 'truckIndex' | 'orderIndex'> | null = null;
@@ -1059,7 +1069,8 @@ export function stepSimulation(
   snapshot: RouteSnapshot | null,
   weatherSnapshot: WeatherSnapshot | null = null,
   liveWeatherReadings: WeatherHazardReading[] | null = null,
-  geminiCache: GeminiCacheSnapshot | null = null
+  geminiCache: GeminiCacheSnapshot | null = null,
+  scenarioRequests: ScenarioRequest[] = SCENARIO_REQUESTS
 ): SimulationState {
   if (prevState.runState !== 'running') {
     return prevState;
@@ -1125,7 +1136,7 @@ export function stepSimulation(
   }
 
   // 1. Trigger scheduled scenario requests
-  for (const req of SCENARIO_REQUESTS) {
+  for (const req of scenarioRequests) {
     if (req.triggerAtSimSec <= nextSimTime && !triggeredRequestIds.includes(req.id)) {
       triggeredRequestIds.push(req.id);
       const site = sites.find((s) => s.id === req.siteId);
