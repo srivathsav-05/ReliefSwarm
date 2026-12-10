@@ -1,5 +1,5 @@
-import { extractClientIp, parseJsonBody, type ProxyResponse } from './handlers';
-import { checkLiveHazardsRateLimit } from './rateLimit';
+import { extractClientIp, parseJsonBody, type ProxyResponse } from './handlers.js';
+import { checkLiveHazardsRateLimit } from './rateLimit.js';
 
 export interface LiveSamplePointInput {
   id: string;

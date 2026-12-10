@@ -1,4 +1,4 @@
-import { handleLiveHazardsProxy } from '../lib/proxy/liveHazardsHandler';
-import { createGetOrPostHandler } from '../lib/proxy/vercelHandler';
+import { handleLiveHazardsProxy } from '../lib/proxy/liveHazardsHandler.js';
+import { createGetOrPostHandler } from '../lib/proxy/vercelHandler.js';
 
 export default createGetOrPostHandler(({ ip, body }) => handleLiveHazardsProxy({ ip, body }));

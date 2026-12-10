@@ -1,6 +1,6 @@
 // Thin adapter shared by the Vercel functions in /api. Keeping it framework-light
 // means the same handlers can move to Netlify Functions or the Vite dev proxy.
-import { extractClientIp, type ProxyResponse } from './handlers';
+import { extractClientIp, type ProxyResponse } from './handlers.js';
 
 export interface ApiRequest {
   method?: string;
