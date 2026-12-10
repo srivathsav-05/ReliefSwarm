@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CircleMarker, Popup } from 'react-leaflet';
 import { SUPPLY_ITEMS, type ReliefOrder, type ReliefSite, type SiteTier } from '../../types/domain';
 
@@ -13,7 +14,7 @@ interface SiteLayerProps {
   orders: ReliefOrder[];
 }
 
-export function SiteLayer({ sites, orders }: SiteLayerProps) {
+export const SiteLayer = memo(function SiteLayer({ sites, orders }: SiteLayerProps) {
   return (
     <>
       {sites.map((site) => {
@@ -80,4 +81,4 @@ export function SiteLayer({ sites, orders }: SiteLayerProps) {
       })}
     </>
   );
-}
+});

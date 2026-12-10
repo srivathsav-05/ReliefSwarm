@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import type { BenchmarkReport } from '../engine/benchmark';
 import type { LiveGdacsAlert, LiveHazardsFeed } from '../engine/liveHazards';
 import type { DischargePoint, ScenarioDataSource, SimulationState } from '../types/domain';
@@ -135,15 +136,25 @@ export function RightPanel(props: RightPanelProps) {
     onTabChange,
     autoPlayStage,
   } = props;
-  const activeTrucks = state.trucks.filter((t) => t.status !== 'idle').length;
-  const deliveredOrders = state.orders.filter((o) => o.status === 'delivered').length;
+  const activeTrucks = useMemo(
+    () => state.trucks.filter((t) => t.status !== 'idle').length,
+    [state.trucks]
+  );
+  const deliveredOrders = useMemo(
+    () => state.orders.filter((o) => o.status === 'delivered').length,
+    [state.orders]
+  );
   const autonomyText =
     state.totalDispatches > 0
       ? `${Math.round((state.autonomousDispatches / state.totalDispatches) * 100)}% (${state.autonomousDispatches}/${state.totalDispatches})`
       : '--';
-  const peakRain = state.weatherReadings.reduce(
-    (max, r) => (r.precipitationMm > max ? r.precipitationMm : max),
-    0
+  const peakRain = useMemo(
+    () =>
+      state.weatherReadings.reduce(
+        (max, r) => (r.precipitationMm > max ? r.precipitationMm : max),
+        0
+      ),
+    [state.weatherReadings]
   );
 
   return (

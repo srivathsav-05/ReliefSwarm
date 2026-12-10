@@ -1,4 +1,6 @@
-export function MapLegend() {
+import { memo } from 'react';
+
+export const MapLegend = memo(function MapLegend() {
   return (
     <div className="absolute bottom-3 left-3 z-[400] bg-surface-panel/95 border border-outline rounded p-grid-1 max-w-[320px] shadow-lg">
       <div className="font-label text-section-label uppercase text-on-surface-muted mb-1">
@@ -50,4 +52,4 @@ export function MapLegend() {
       </div>
     </div>
   );
-}
+});

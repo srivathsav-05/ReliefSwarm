@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CloudRain } from 'lucide-react';
 
 interface WeatherBarProps {
@@ -8,7 +9,7 @@ interface WeatherBarProps {
   onToggleLiveWeather: () => void;
 }
 
-export function WeatherBar({
+export const WeatherBar = memo(function WeatherBar({
   onlineMode,
   liveWeatherEnabled,
   weatherSourceLabel,
@@ -45,4 +46,4 @@ export function WeatherBar({
       </div>
     </div>
   );
-}
+});

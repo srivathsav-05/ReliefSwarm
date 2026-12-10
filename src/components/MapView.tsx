@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { VIJAYAWADA_CENTER } from '../data/vijayawada';
@@ -116,7 +116,7 @@ function MapLayers(
   );
 }
 
-export function MapView(props: MapViewProps) {
+export const MapView = memo(function MapView(props: MapViewProps) {
   const {
     activeFloods,
     onlineMode,
@@ -142,12 +142,14 @@ export function MapView(props: MapViewProps) {
     [floodShapes, activePreviewShapeId]
   );
 
-  const handleApplyDrawn = () => {
+  const handleAddPoint = useCallback((pt: LngLat) => setDrawnVertices((prev) => [...prev, pt]), []);
+  const handleResetDrawn = useCallback(() => setDrawnVertices([]), []);
+  const handleApplyDrawn = useCallback(() => {
     if (drawnVertices.length < 3) return;
     onInjectDrawnFlood(clampFloodPolygon(drawnVertices).polygon);
     setDrawnVertices([]);
     setDrawMode(false);
-  };
+  }, [drawnVertices, onInjectDrawnFlood]);
 
   return (
     <div className="relative w-full h-full bg-surface">
@@ -165,7 +167,7 @@ export function MapView(props: MapViewProps) {
         />
         <DrawClickHandler
           enabled={injectFloodOpen && onlineMode && drawMode}
-          onAddPoint={(pt) => setDrawnVertices((prev) => [...prev, pt])}
+          onAddPoint={handleAddPoint}
         />
         <MapLayers
           {...props}
@@ -186,7 +188,7 @@ export function MapView(props: MapViewProps) {
           onSelectShape={setPreviewShapeId}
           onInjectSavedFlood={onInjectSavedFlood}
           onClearFloods={onClearFloods}
-          onResetDrawn={() => setDrawnVertices([])}
+          onResetDrawn={handleResetDrawn}
           onApplyDrawn={handleApplyDrawn}
           onClose={onCloseInjectFlood}
         />
@@ -194,4 +196,4 @@ export function MapView(props: MapViewProps) {
       <MapLegend />
     </div>
   );
-}
+});

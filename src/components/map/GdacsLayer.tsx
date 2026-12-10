@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import L from 'leaflet';
 import { Marker, Popup } from 'react-leaflet';
 import type { LiveGdacsAlert } from '../../engine/liveHazards';
@@ -26,7 +27,11 @@ interface GdacsLayerProps {
   onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
 }
 
-export function GdacsLayer({ gdacsEvents, selectedGdacsId, onSelectGdacsEvent }: GdacsLayerProps) {
+export const GdacsLayer = memo(function GdacsLayer({
+  gdacsEvents,
+  selectedGdacsId,
+  onSelectGdacsEvent,
+}: GdacsLayerProps) {
   if (!gdacsEvents || gdacsEvents.length === 0) return null;
   return (
     <>
@@ -77,4 +82,4 @@ export function GdacsLayer({ gdacsEvents, selectedGdacsId, onSelectGdacsEvent }:
       })}
     </>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import L from 'leaflet';
 import { Marker, Polyline, Popup } from 'react-leaflet';
 import { SUPPLY_ITEMS, type Truck } from '../../types/domain';
@@ -24,7 +25,7 @@ interface TruckLayerProps {
   trucks: Truck[];
 }
 
-export function TruckLayer({ trucks }: TruckLayerProps) {
+export const TruckLayer = memo(function TruckLayer({ trucks }: TruckLayerProps) {
   return (
     <>
       {trucks.map((truck) => {
@@ -84,4 +85,4 @@ export function TruckLayer({ trucks }: TruckLayerProps) {
       ))}
     </>
   );
-}
+});

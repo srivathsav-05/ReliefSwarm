@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { formatSimTime } from '../../engine/simulator';
 import type { AgentFeedEntry, AgentRole } from '../../types/domain';
 
@@ -20,7 +21,7 @@ const AGENT_STYLES: Record<AgentRole, { badge: string; border: string }> = {
   },
 };
 
-export function AgentFeed({ feed }: { feed: AgentFeedEntry[] }) {
+export const AgentFeed = memo(function AgentFeed({ feed }: { feed: AgentFeedEntry[] }) {
   return (
     <section className="rounded bg-surface border border-outline p-grid-2 space-y-grid-1">
       <div className="flex items-center justify-between">
@@ -66,4 +67,4 @@ export function AgentFeed({ feed }: { feed: AgentFeedEntry[] }) {
       )}
     </section>
   );
-}
+});

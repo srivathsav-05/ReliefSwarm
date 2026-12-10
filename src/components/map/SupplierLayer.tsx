@@ -1,5 +1,5 @@
 import L from 'leaflet';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { Marker, Popup } from 'react-leaflet';
 import { SUPPLY_ITEMS, type RegionalSupplier } from '../../types/domain';
 
@@ -16,7 +16,7 @@ interface SupplierLayerProps {
   suppliers: RegionalSupplier[];
 }
 
-export function SupplierLayer({ suppliers }: SupplierLayerProps) {
+export const SupplierLayer = memo(function SupplierLayer({ suppliers }: SupplierLayerProps) {
   const supplierIcon = useMemo(() => createSupplierIcon(), []);
   return (
     <>
@@ -50,4 +50,4 @@ export function SupplierLayer({ suppliers }: SupplierLayerProps) {
       ))}
     </>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CircleMarker, Popup } from 'react-leaflet';
 import type { WeatherHazardReading } from '../../types/domain';
 
@@ -6,7 +7,10 @@ interface WeatherLayerProps {
   weatherSourceLabel: string;
 }
 
-export function WeatherLayer({ weatherReadings, weatherSourceLabel }: WeatherLayerProps) {
+export const WeatherLayer = memo(function WeatherLayer({
+  weatherReadings,
+  weatherSourceLabel,
+}: WeatherLayerProps) {
   return (
     <>
       {weatherReadings.map((wx) => {
@@ -39,4 +43,4 @@ export function WeatherLayer({ weatherReadings, weatherSourceLabel }: WeatherLay
       })}
     </>
   );
-}
+});

@@ -1,9 +1,14 @@
+import { memo } from 'react';
 import { UNIT_DEFINITIONS } from '../../config/demand';
 import type { RegionalSupplier } from '../../types/domain';
 import { SUPPLY_ITEMS } from '../../types/domain';
 import { SupplierCard } from './SupplierCard';
 
-export function SuppliersTab({ suppliers }: { suppliers: RegionalSupplier[] }) {
+export const SuppliersTab = memo(function SuppliersTab({
+  suppliers,
+}: {
+  suppliers: RegionalSupplier[];
+}) {
   return (
     <section className="space-y-2">
       {suppliers.map((sup) => (
@@ -25,4 +30,4 @@ export function SuppliersTab({ suppliers }: { suppliers: RegionalSupplier[] }) {
       </div>
     </section>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Package, ShieldCheck, Truck as TruckIcon } from 'lucide-react';
 
 interface KpiStripProps {
@@ -8,7 +9,7 @@ interface KpiStripProps {
   autonomyText: string;
 }
 
-export function KpiStrip({
+export const KpiStrip = memo(function KpiStrip({
   activeTrucks,
   totalTrucks,
   deliveredOrders,
@@ -48,4 +49,4 @@ export function KpiStrip({
       </div>
     </div>
   );
-}
+});

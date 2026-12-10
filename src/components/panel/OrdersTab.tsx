@@ -1,7 +1,8 @@
+import { memo } from 'react';
 import type { ReliefOrder } from '../../types/domain';
 import { OrderRow } from './OrderRow';
 
-export function OrdersTab({ orders }: { orders: ReliefOrder[] }) {
+export const OrdersTab = memo(function OrdersTab({ orders }: { orders: ReliefOrder[] }) {
   return (
     <section className="space-y-1.5">
       {orders.length === 0 ? (
@@ -13,4 +14,4 @@ export function OrdersTab({ orders }: { orders: ReliefOrder[] }) {
       )}
     </section>
   );
-}
+});

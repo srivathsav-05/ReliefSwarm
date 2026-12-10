@@ -1,3 +1,4 @@
+import { useCallback } from 'react';
 import type { useAutoPlay } from '../hooks/useAutoPlay';
 import type { useBenchmarkWorker } from '../hooks/useBenchmarkWorker';
 import type { useCommander } from '../hooks/useCommander';
@@ -28,17 +29,13 @@ interface AppWorkspaceProps {
   liveNextUpdateSec?: number | null;
 }
 
-function buildMapProps(props: AppWorkspaceProps) {
-  const {
-    loop,
-    onlineMode,
-    liveWeatherEnabled,
-    injectFloodOpen,
-    setInjectFloodOpen,
-    scenario,
-    live,
-    commander,
-  } = props;
+function buildMapProps(
+  props: AppWorkspaceProps,
+  onSelectGdacsEvent: (ev: { id: string }) => void,
+  onCloseInjectFlood: () => void
+) {
+  const { loop, onlineMode, liveWeatherEnabled, injectFloodOpen, scenario, live, commander } =
+    props;
   const isLiveMode = scenario.scenarioChoice === 'live-andhra';
   const focusGdacsEvent =
     isLiveMode && scenario.selectedGdacsId
@@ -64,21 +61,25 @@ function buildMapProps(props: AppWorkspaceProps) {
     gdacsEvents: isLiveMode ? live.liveFeed?.gdacsEvents : null,
     selectedGdacsId: scenario.selectedGdacsId,
     focusGdacsEvent,
-    onSelectGdacsEvent: (ev: { id: string }) => scenario.setSelectedGdacsId(ev.id),
-    onCloseInjectFlood: () => setInjectFloodOpen(false),
+    onSelectGdacsEvent,
+    onCloseInjectFlood,
     onInjectSavedFlood: commander.handleInjectSavedFlood,
     onInjectDrawnFlood: commander.handleInjectDrawnFlood,
     onClearFloods: commander.handleClearFloods,
   };
 }
 
-function buildPanelProps(props: AppWorkspaceProps) {
+function buildPanelProps(
+  props: AppWorkspaceProps,
+  onSelectGdacsEvent: (ev: { id: string }) => void,
+  onToggleLiveWeather: () => void,
+  onRefreshLive: () => void
+) {
   const {
     loop,
     onlineMode,
     rateLimited,
     liveWeatherEnabled,
-    setLiveWeatherEnabled,
     activeTab,
     setActiveTab,
     scenario,
@@ -92,7 +93,7 @@ function buildPanelProps(props: AppWorkspaceProps) {
     state: loop.simState,
     onlineMode: onlineMode && !rateLimited,
     liveWeatherEnabled,
-    onToggleLiveWeather: () => setLiveWeatherEnabled((v) => !v),
+    onToggleLiveWeather,
     onSubmitNeed: intake.handleSubmitNeed,
     lastIntakeNotice: intake.lastIntakeNotice,
     benchmarkReport: benchmark.benchmarkReport,
@@ -110,13 +111,26 @@ function buildPanelProps(props: AppWorkspaceProps) {
     liveFeed: isLiveMode ? live.liveFeed : null,
     liveRefreshing: live.liveRefreshing,
     liveNextUpdateSec: isLiveMode ? (props.liveNextUpdateSec ?? null) : null,
-    onRefreshLive: () => void scenario.handleRefreshLive(),
+    onRefreshLive,
     selectedGdacsId: scenario.selectedGdacsId,
-    onSelectGdacsEvent: (ev: { id: string }) => scenario.setSelectedGdacsId(ev.id),
+    onSelectGdacsEvent,
   };
 }
 
 export function AppWorkspace(props: AppWorkspaceProps) {
+  const { setSelectedGdacsId, handleRefreshLive } = props.scenario;
+  const { setInjectFloodOpen, setLiveWeatherEnabled } = props;
+  const onSelectGdacsEvent = useCallback(
+    (ev: { id: string }) => setSelectedGdacsId(ev.id),
+    [setSelectedGdacsId]
+  );
+  const onCloseInjectFlood = useCallback(() => setInjectFloodOpen(false), [setInjectFloodOpen]);
+  const onToggleLiveWeather = useCallback(
+    () => setLiveWeatherEnabled((v) => !v),
+    [setLiveWeatherEnabled]
+  );
+  const onRefreshLive = useCallback(() => void handleRefreshLive(), [handleRefreshLive]);
+
   return (
     <main
       aria-label="Relief operations"
@@ -127,12 +141,14 @@ export function AppWorkspace(props: AppWorkspaceProps) {
         className="min-h-[340px] h-full"
       >
         <ErrorBoundary label="Map View">
-          <MapView {...buildMapProps(props)} />
+          <MapView {...buildMapProps(props, onSelectGdacsEvent, onCloseInjectFlood)} />
         </ErrorBoundary>
       </section>
       <div className="min-h-0 h-full overflow-hidden">
         <ErrorBoundary label="Operations Panel">
-          <RightPanel {...buildPanelProps(props)} />
+          <RightPanel
+            {...buildPanelProps(props, onSelectGdacsEvent, onToggleLiveWeather, onRefreshLive)}
+          />
         </ErrorBoundary>
       </div>
     </main>

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Polygon, Popup } from 'react-leaflet';
 import type { ActiveFlood, FloodShape, LngLat } from '../../types/domain';
 
@@ -10,7 +11,7 @@ interface FloodLayerProps {
   drawnVertices: LngLat[];
 }
 
-export function FloodLayer({
+export const FloodLayer = memo(function FloodLayer({
   activeFloods,
   injectFloodOpen,
   onlineMode,
@@ -70,4 +71,4 @@ export function FloodLayer({
       )}
     </>
   );
-}
+});
