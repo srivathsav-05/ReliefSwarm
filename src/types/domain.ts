@@ -11,7 +11,12 @@ export type OrderStatus =
   | 'partially_delivered'
   | 'delivered';
 
-export type TruckStatus = 'idle' | 'en_route_supplier' | 'loading' | 'en_route_site';
+export type TruckStatus =
+  | 'idle'
+  | 'en_route_supplier'
+  | 'loading'
+  | 'en_route_site'
+  | 'holding';
 
 export type AgentRole = 'weather' | 'triage' | 'route' | 'dispatcher';
 
@@ -79,6 +84,7 @@ export interface Truck {
   capacity: number;
   speedMultiplier: number;
   status: TruckStatus;
+  resumeStatus?: Exclude<TruckStatus, 'holding'>;
   currentLocationId: string;
   assignedSupplierId: string | null;
   cargo: StockMap;
@@ -187,6 +193,92 @@ export interface FloodShape {
   polygon: LngLat[]; // closed ring [lng, lat]
 }
 
+export interface ActiveFlood {
+  id: string;
+  name: string;
+  source: 'saved' | 'drawn';
+  shapeId?: string;
+  polygon: LngLat[];
+  createdAtSimSec: number;
+}
+
+export interface WeatherSamplePoint {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  hourlyPrecipitationMm: number[];
+}
+
+export interface WeatherSnapshot {
+  source: string;
+  startIso: string;
+  endIso: string;
+  times: string[];
+  points: WeatherSamplePoint[];
+}
+
+export interface WeatherHazardReading {
+  pointId: string;
+  pointName: string;
+  lat: number;
+  lng: number;
+  precipitationMm: number;
+  risk: number; // 0..1
+}
+
+export interface GeminiParsedOrder {
+  siteId: string;
+  siteName: string;
+  item: SupplyItem;
+  quantity: number;
+  urgent: boolean;
+  note: string;
+  source: 'gemini' | 'cache' | 'parser';
+}
+
+export interface GeminiCacheSnapshot {
+  generatedAt: string;
+  model: string;
+  parsedOrders: Record<string, GeminiParsedOrder>;
+  decisionWhys: Record<string, string>;
+  advisories: Record<string, string>;
+}
+
+export type CommanderResolution = 'approve' | 'reroute' | 'reject';
+
+export interface CommanderRequest {
+  id: string;
+  createdAtSimSec: number;
+  remainingWallSec: number;
+  truckId: string;
+  truckName: string;
+  reason: string;
+  mode: 'dispatch' | 'reroute';
+  confidence: ConfidenceBreakdown;
+  primaryOption: DecisionAlternative;
+  rerouteOption: DecisionAlternative | null;
+  rerouteGeometry?: LngLat[];
+  rerouteDurationSec?: number;
+  rerouteVariantIndex?: number;
+  primaryGeometry: LngLat[];
+  primaryDurationSec: number;
+  primaryVariantIndex: number;
+  toSupplierGeometry?: LngLat[];
+  toSupplierDurationSec?: number;
+  toSupplierVariantIndex?: number;
+  additionalStops: Array<{
+    orderId: string;
+    siteId: string;
+    siteName: string;
+    item: SupplyItem;
+    quantity: number;
+    etaMinutes: number;
+  }>;
+  safestAction: CommanderResolution;
+  advisoryText: string;
+}
+
 export type SimRunState = 'idle' | 'running' | 'paused' | 'completed';
 
 export interface SimulationState {
@@ -200,7 +292,12 @@ export interface SimulationState {
   triggeredRequestIds: string[];
   decisions: DecisionCard[];
   feed: AgentFeedEntry[];
+  activeFloods: ActiveFlood[];
+  commanderQueue: CommanderRequest[];
+  weatherReadings: WeatherHazardReading[];
+  weatherSourceLabel: string;
   lastUpdateSimSec: number;
   autonomousDispatches: number;
   totalDispatches: number;
+  totalReplans: number;
 }

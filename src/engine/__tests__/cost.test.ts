@@ -3,7 +3,11 @@ import routesSnapshotData from '../../../public/cache/routes.json';
 import type { RouteSnapshot, SimulationState } from '../../types/domain';
 import { computeSiteValue, computeTripCost } from '../cost';
 import { solveHungarian } from '../hungarian';
-import { createInitialSimulationState, stepSimulation } from '../simulator';
+import {
+  createInitialSimulationState,
+  stepSimulation,
+  tickCommanderQueue,
+} from '../simulator';
 
 describe('Decision engine cost math', () => {
   it('1. With equal urgency, a hospital 20 min away beats a depot 5 min away', () => {
@@ -85,6 +89,9 @@ describe('Phase 1 simulator core loop', () => {
     // Step forward 25 sim minutes in 10s ticks and verify deliveries occur and stock never goes negative
     for (let i = 0; i < 150; i += 1) {
       state = stepSimulation(state, 10, null);
+      while (state.commanderQueue.length > 0) {
+        state = tickCommanderQueue(state, 20);
+      }
     }
 
     const deliveredCount = state.orders.filter((o) => o.status === 'delivered').length;
@@ -116,6 +123,9 @@ describe('Phase 1 simulator core loop', () => {
 
     for (let i = 0; i < 360; i += 1) {
       state = stepSimulation(state, 10, snapshot);
+      while (state.commanderQueue.length > 0) {
+        state = tickCommanderQueue(state, 20);
+      }
     }
 
     const delivered = state.orders.filter((o) => o.status === 'delivered');
@@ -136,6 +146,9 @@ describe('Phase 1 simulator core loop', () => {
     // 2 sim hours = 7200s -> 720 steps of 10s
     for (let i = 0; i < 720; i += 1) {
       state = stepSimulation(state, 10, snapshot);
+      while (state.commanderQueue.length > 0) {
+        state = tickCommanderQueue(state, 20);
+      }
     }
 
     // (a) No order is 'delivered' with fulfilledQuantity < quantity

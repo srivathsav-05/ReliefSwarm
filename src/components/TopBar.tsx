@@ -1,4 +1,4 @@
-import { Pause, Play, RotateCcw, Waves, WifiOff } from 'lucide-react';
+import { AlertTriangle, Pause, Play, RotateCcw, Waves, Wifi, WifiOff } from 'lucide-react';
 import { formatSimTime } from '../engine/simulator';
 import type { SimRunState } from '../types/domain';
 
@@ -9,9 +9,14 @@ interface TopBarProps {
   routeCount: number;
   routeProvider: string | null;
   routesStatus: 'loading' | 'ready' | 'error';
+  onlineMode: boolean;
+  rateLimited: boolean;
+  injectFloodOpen: boolean;
   onStartPause: () => void;
   onReset: () => void;
   onSpeedChange: (speed: number) => void;
+  onToggleOnline: () => void;
+  onToggleInjectFlood: () => void;
 }
 
 const SPEED_OPTIONS = [1, 2, 5, 10];
@@ -23,9 +28,14 @@ export function TopBar({
   routeCount,
   routeProvider,
   routesStatus,
+  onlineMode,
+  rateLimited,
+  injectFloodOpen,
   onStartPause,
   onReset,
   onSpeedChange,
+  onToggleOnline,
+  onToggleInjectFlood,
 }: TopBarProps) {
   const isRunning = runState === 'running';
   const startDisabled = routesStatus !== 'ready';
@@ -39,7 +49,7 @@ export function TopBar({
         : 'bg-surface border border-outline text-on-surface-muted';
 
   return (
-    <header className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-2">
+    <header className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1">
       <div className="flex items-center gap-grid-2 min-w-0">
         <div className="flex items-center gap-grid-1">
           <Waves className="w-4 h-4 text-primary shrink-0" />
@@ -47,7 +57,7 @@ export function TopBar({
             ReliefSwarm
           </span>
         </div>
-        <span className="hidden sm:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
+        <span className="hidden xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
           Vijayawada (Simulated)
         </span>
       </div>
@@ -93,6 +103,20 @@ export function TopBar({
 
         <button
           type="button"
+          onClick={onToggleInjectFlood}
+          disabled={routesStatus !== 'ready'}
+          className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded font-label text-label-md border transition-colors duration-state-change disabled:opacity-45 ${
+            injectFloodOpen
+              ? 'bg-danger-container border-danger text-on-danger-container'
+              : 'bg-surface border-outline text-on-surface hover:border-warning'
+          }`}
+        >
+          <AlertTriangle className="w-3.5 h-3.5" />
+          <span>Inject Flood</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onReset}
           className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface-muted hover:text-on-surface hover:border-outline-strong font-label text-label-md transition-colors duration-state-change"
           title="Reset simulation to 00:00:00"
@@ -122,20 +146,31 @@ export function TopBar({
           ))}
         </div>
 
-        <div
-          className="hidden lg:inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface-muted font-mono text-mono-sm"
-          title="Phase 1 uses precomputed cached routes only"
+        <button
+          type="button"
+          onClick={onToggleOnline}
+          className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded border font-mono text-mono-sm transition-colors duration-state-change ${
+            onlineMode && !rateLimited
+              ? 'bg-primary-container border-primary text-on-primary-container'
+              : 'bg-surface border-outline text-on-surface-muted hover:border-outline-strong'
+          }`}
+          title="Toggle between Offline/Cached mode (default) and Online /api proxy mode"
         >
-          <WifiOff className="w-3.5 h-3.5 text-primary" />
-          <span>
-            Offline:{' '}
-            {routesStatus === 'error'
-              ? 'Snapshot error'
-              : routeCount > 0
-                ? `${routeCount} routes (${routeProvider?.toUpperCase()})`
-                : 'Loading cache'}
+          {onlineMode && !rateLimited ? (
+            <Wifi className="w-3.5 h-3.5 text-primary" />
+          ) : (
+            <WifiOff className="w-3.5 h-3.5 text-on-surface-muted" />
+          )}
+          <span className="hidden lg:inline">
+            {rateLimited
+              ? 'Offline (Cap hit)'
+              : onlineMode
+                ? 'Online Mode'
+                : routeCount > 0
+                  ? `Offline (${routeProvider?.toUpperCase()})`
+                  : 'Offline'}
           </span>
-        </div>
+        </button>
       </div>
     </header>
   );

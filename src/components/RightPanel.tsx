@@ -1,5 +1,13 @@
-import { ChevronLeft, ChevronRight, Package, ShieldCheck, Truck as TruckIcon } from 'lucide-react';
-import { useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CloudRain,
+  Package,
+  Send,
+  ShieldCheck,
+  Truck as TruckIcon,
+} from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import { formatSimTime } from '../engine/simulator';
 import type {
   AgentRole,
@@ -12,6 +20,11 @@ import { SUPPLY_ITEMS } from '../types/domain';
 
 interface RightPanelProps {
   state: SimulationState;
+  onlineMode: boolean;
+  liveWeatherEnabled: boolean;
+  onToggleLiveWeather: () => void;
+  onSubmitNeed: (text: string) => Promise<void>;
+  lastIntakeNotice: string | null;
 }
 
 type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark';
@@ -64,7 +77,9 @@ function SupplierCard({ sup }: { sup: RegionalSupplier }) {
             >
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-on-surface-muted">{item}</span>
-                <span className="font-mono text-on-surface">{avail}/{init}</span>
+                <span className="font-mono text-on-surface">
+                  {avail}/{init}
+                </span>
               </div>
               <div className="mt-1 h-1 rounded-full bg-surface overflow-hidden">
                 <div
@@ -104,9 +119,7 @@ function OrderRow({ order }: { order: ReliefOrder }) {
       <div className="flex items-center justify-between text-body-sm text-on-surface-muted">
         <span>
           {order.siteTier} | {order.item}: {order.fulfilledQuantity}/{order.quantity}
-          {order.reservedQuantity > order.fulfilledQuantity
-            ? ` (${order.reservedQuantity} reserved)`
-            : ''}
+          {order.reservedQuantity > 0 ? ` (${order.reservedQuantity} in flight)` : ''}
         </span>
         <span className="font-mono text-mono-sm text-on-surface">
           {order.assignedTruckId ? order.assignedTruckId.replace('trk_', 'Truck ') : 'Unassigned'}
@@ -116,9 +129,18 @@ function OrderRow({ order }: { order: ReliefOrder }) {
   );
 }
 
-export function RightPanel({ state }: RightPanelProps) {
+export function RightPanel({
+  state,
+  onlineMode,
+  liveWeatherEnabled,
+  onToggleLiveWeather,
+  onSubmitNeed,
+  lastIntakeNotice,
+}: RightPanelProps) {
   const [tab, setTab] = useState<PanelTab>('overview');
   const [decisionIdx, setDecisionIdx] = useState(0);
+  const [needText, setNeedText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const activeTrucks = state.trucks.filter((t) => t.status !== 'idle').length;
   const deliveredOrders = state.orders.filter((o) => o.status === 'delivered').length;
@@ -130,9 +152,27 @@ export function RightPanel({ state }: RightPanelProps) {
   const safeDecisionIdx = Math.min(decisionIdx, Math.max(0, state.decisions.length - 1));
   const currentDecision = state.decisions[safeDecisionIdx] ?? null;
 
+  const peakRain = state.weatherReadings.reduce(
+    (max, r) => (r.precipitationMm > max ? r.precipitationMm : max),
+    0
+  );
+
+  const handleNeedSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = needText.trim();
+    if (!trimmed || submitting) return;
+    setSubmitting(true);
+    try {
+      await onSubmitNeed(trimmed);
+      setNeedText('');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <aside className="h-full bg-surface-panel border-l border-outline flex flex-col overflow-hidden">
-      {/* Live KPI strip (100% computed from simulator state) */}
+      {/* Live KPI strip */}
       <div className="grid grid-cols-3 gap-px bg-outline border-b border-outline shrink-0">
         <div className="bg-surface-panel px-grid-2 py-grid-1">
           <div className="font-label text-section-label uppercase text-on-surface-muted flex items-center gap-1">
@@ -158,6 +198,36 @@ export function RightPanel({ state }: RightPanelProps) {
             <span>Autonomy</span>
           </div>
           <div className="font-mono text-mono-md text-on-surface mt-0.5">{autonomyText}</div>
+        </div>
+      </div>
+
+      {/* Weather source bar */}
+      <div className="px-grid-2 py-1.5 bg-surface border-b border-outline flex items-center justify-between gap-2 text-[11px] shrink-0">
+        <div className="flex items-center gap-1.5 text-on-surface-muted min-w-0">
+          <CloudRain className="w-3.5 h-3.5 text-agent-weather shrink-0" />
+          <span className="truncate">
+            {liveWeatherEnabled && onlineMode
+              ? 'Rainfall: Live (Open-Meteo current)'
+              : state.weatherSourceLabel}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="font-mono text-on-surface">
+            Peak {peakRain.toFixed(1)} mm/h
+          </span>
+          {onlineMode && (
+            <button
+              type="button"
+              onClick={onToggleLiveWeather}
+              className={`px-1.5 py-0.5 rounded-sm font-mono text-[10px] border ${
+                liveWeatherEnabled
+                  ? 'bg-primary-container border-primary text-on-primary-container'
+                  : 'bg-surface-panel border-outline text-on-surface-muted'
+              }`}
+            >
+              {liveWeatherEnabled ? 'Live ON' : 'Use Live'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -190,6 +260,42 @@ export function RightPanel({ state }: RightPanelProps) {
       <div className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2">
         {tab === 'overview' && (
           <>
+            {/* Report a need (Gemini / Offline cached & deterministic intake) */}
+            <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="report-need-input"
+                  className="font-label text-section-label uppercase text-on-surface-muted"
+                >
+                  Report a need
+                </label>
+                <span className="font-mono text-[10px] text-on-surface-muted">
+                  {onlineMode ? 'Gemini Flash' : 'Cached / Parser'}
+                </span>
+              </div>
+              <form onSubmit={handleNeedSubmit} className="flex gap-1.5">
+                <input
+                  id="report-need-input"
+                  type="text"
+                  value={needText}
+                  onChange={(e) => setNeedText(e.target.value)}
+                  placeholder="Singh Nagar shelter, 300 people, urgent water"
+                  className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="submit"
+                  disabled={!needText.trim() || submitting}
+                  className="h-8 px-2.5 rounded-sm bg-primary text-on-primary font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>{submitting ? '...' : 'Add'}</span>
+                </button>
+              </form>
+              {lastIntakeNotice && (
+                <div className="font-mono text-[11px] text-primary">{lastIntakeNotice}</div>
+              )}
+            </section>
+
             {/* Decision Card */}
             <section className="rounded bg-surface border border-outline p-grid-2 space-y-grid-1">
               <div className="flex items-center justify-between">
@@ -239,7 +345,13 @@ export function RightPanel({ state }: RightPanelProps) {
                         {currentDecision.chosen.supplierName}
                       </div>
                     </div>
-                    <span className="font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-success-container text-on-success-container shrink-0">
+                    <span
+                      className={`font-mono text-mono-sm px-1.5 py-0.5 rounded-sm shrink-0 ${
+                        currentDecision.autonomous
+                          ? 'bg-success-container text-on-success-container'
+                          : 'bg-warning-container text-on-warning-container'
+                      }`}
+                    >
                       Conf {currentDecision.confidence.total.toFixed(2)}
                     </span>
                   </div>
@@ -261,7 +373,9 @@ export function RightPanel({ state }: RightPanelProps) {
                   <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
                     <div className="bg-surface-panel rounded-sm p-1 border border-outline">
                       <div className="text-on-surface-muted">Margin</div>
-                      <div className="text-on-surface">{currentDecision.confidence.margin.toFixed(2)}</div>
+                      <div className="text-on-surface">
+                        {currentDecision.confidence.margin.toFixed(2)}
+                      </div>
                     </div>
                     <div className="bg-surface-panel rounded-sm p-1 border border-outline">
                       <div className="text-on-surface-muted">Hazard</div>
@@ -283,7 +397,6 @@ export function RightPanel({ state }: RightPanelProps) {
                     </div>
                   </div>
 
-                  {/* Rejected Alternatives */}
                   {currentDecision.alternatives.length > 0 && (
                     <div className="space-y-1 pt-1 border-t border-outline">
                       <div className="font-label text-[10px] uppercase text-on-surface-muted">
@@ -325,7 +438,7 @@ export function RightPanel({ state }: RightPanelProps) {
                   Agent feed is empty while IDLE.
                 </p>
               ) : (
-                <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1">
                   {state.feed.map((entry) => {
                     const style = AGENT_STYLES[entry.agent];
                     return (
@@ -351,7 +464,7 @@ export function RightPanel({ state }: RightPanelProps) {
               )}
             </section>
 
-            {/* Benchmark empty state (required by spec) */}
+            {/* Benchmark empty state */}
             <section className="rounded bg-surface border border-outline p-grid-2 space-y-1">
               <div className="font-label text-section-label uppercase text-on-surface-muted">
                 Benchmark Scoreboard
@@ -367,7 +480,7 @@ export function RightPanel({ state }: RightPanelProps) {
           <section className="space-y-1.5">
             {state.orders.length === 0 ? (
               <div className="rounded bg-surface border border-outline p-grid-2 text-body-sm text-on-surface-muted">
-                No relief orders yet. Press Start to run the scenario.
+                No relief orders yet. Press Start or report a need above.
               </div>
             ) : (
               state.orders.map((ord) => <OrderRow key={ord.id} order={ord} />)

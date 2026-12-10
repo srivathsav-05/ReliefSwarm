@@ -1,21 +1,68 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as turf from '@turf/turf';
+import { SAVED_FLOOD_SHAPES } from '../src/data/floodShapes.ts';
 import { INITIAL_SITES, INITIAL_SUPPLIERS, INITIAL_TRUCKS } from '../src/data/vijayawada.ts';
-import type { LngLat, RouteOption, RouteSnapshot } from '../src/types/domain.ts';
+import type {
+  GeminiCacheSnapshot,
+  LngLat,
+  RouteOption,
+  RouteSnapshot,
+  WeatherSamplePoint,
+  WeatherSnapshot,
+} from '../src/types/domain.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const OUTPUT_PATH = path.resolve(__dirname, '../public/cache/routes.json');
+const ROOT_DIR = path.resolve(__dirname, '..');
+const ROUTES_OUTPUT_PATH = path.resolve(ROOT_DIR, 'public/cache/routes.json');
+const WEATHER_OUTPUT_PATH = path.resolve(ROOT_DIR, 'public/cache/weather_2024-08-31.json');
+const GEMINI_OUTPUT_PATH = path.resolve(ROOT_DIR, 'public/cache/gemini.json');
+
+function loadDotEnv() {
+  const envPath = path.resolve(ROOT_DIR, '.env');
+  if (!existsSync(envPath)) return;
+  const content = readFileSync(envPath, 'utf8');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadDotEnv();
 
 const ORS_KEY = process.env.ORS_API_KEY?.trim() || '';
-const ORS_URL = 'https://api.openrouteservice.org/v2/directions/driving-car/geojson';
+const GEMINI_KEY = process.env.GEMINI_API_KEY?.trim() || '';
+const ORS_URL = 'https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson';
 const OSRM_BASE = 'https://router.project-osrm.org/route/v1/driving';
 
-// ~30 requests/min for ORS (2050 ms spacing), polite 350 ms spacing for OSRM fallback
-const ORS_DELAY_MS = 2050;
+// ~34 requests/min for ORS (1750 ms spacing, safely under 40/min), polite 350 ms spacing for OSRM fallback
+const ORS_DELAY_MS = 1750;
 const OSRM_DELAY_MS = 350;
+
+const WEATHER_SAMPLE_POINTS: Array<{ id: string; name: string; lat: number; lng: number }> = [
+  { id: 'wx_central', name: 'GGH / Central Vijayawada', lat: 16.5128, lng: 80.6295 },
+  { id: 'wx_singhnagar', name: 'Ajit Singh Nagar / Budameru', lat: 16.5418, lng: 80.6462 },
+  { id: 'wx_nunna', name: 'Nunna / Northeast', lat: 16.5648, lng: 80.6842 },
+  { id: 'wx_gollapudi', name: 'Gollapudi / West', lat: 16.5355, lng: 80.5855 },
+  { id: 'wx_autonagar', name: 'Auto Nagar / Southeast', lat: 16.4985, lng: 80.6780 },
+  { id: 'wx_gannavaram', name: 'Gannavaram / East', lat: 16.5375, lng: 80.7390 },
+];
 
 interface Waypoint {
   id: string;
@@ -36,6 +83,20 @@ function sleep(ms: number): Promise<void> {
 
 export function buildPairKey(fromId: string, toId: string): string {
   return `${fromId}->${toId}`;
+}
+
+function buildWaypointLookup(): Map<string, Waypoint> {
+  const map = new Map<string, Waypoint>();
+  for (const t of INITIAL_TRUCKS) {
+    map.set(t.id, { id: t.id, name: t.name, lat: t.startLat, lng: t.startLng });
+  }
+  for (const s of INITIAL_SUPPLIERS) {
+    map.set(s.id, { id: s.id, name: s.name, lat: s.lat, lng: s.lng });
+  }
+  for (const site of INITIAL_SITES) {
+    map.set(site.id, { id: site.id, name: site.name, lat: site.lat, lng: site.lng });
+  }
+  return map;
 }
 
 function buildPairJobs(): PairJob[] {
@@ -98,7 +159,8 @@ function buildPairJobs(): PairJob[] {
 async function fetchOrsRoutes(
   from: Waypoint,
   to: Waypoint,
-  counter: { count: number }
+  counter: { count: number },
+  avoidPolygonRing?: LngLat[]
 ): Promise<RouteOption[]> {
   const coords: LngLat[] = [
     [from.lng, from.lat],
@@ -108,14 +170,21 @@ async function fetchOrsRoutes(
   const attempt = async (withAlternatives: boolean): Promise<Response> => {
     counter.count += 1;
     const body: Record<string, unknown> = { coordinates: coords };
-    if (withAlternatives) {
+    if (avoidPolygonRing) {
+      body.options = {
+        avoid_polygons: {
+          type: 'Polygon',
+          coordinates: [avoidPolygonRing],
+        },
+      };
+    } else if (withAlternatives) {
       body.alternative_routes = {
         target_count: 3,
         share_factor: 0.6,
         weight_factor: 1.4,
       };
     }
-    const res = await fetch(ORS_URL, {
+    return fetch(ORS_URL, {
       method: 'POST',
       headers: {
         Authorization: ORS_KEY,
@@ -123,12 +192,10 @@ async function fetchOrsRoutes(
       },
       body: JSON.stringify(body),
     });
-    return res;
   };
 
-  let res = await attempt(true);
-  if (!res.ok) {
-    // Fallback to single route if alternative_routes fails for short/constrained pairs
+  let res = await attempt(!avoidPolygonRing);
+  if (!res.ok && !avoidPolygonRing) {
     await sleep(ORS_DELAY_MS);
     res = await attempt(false);
   }
@@ -210,22 +277,189 @@ function fallbackDirectRoute(from: Waypoint, to: Waypoint): RouteOption[] {
   ];
 }
 
+function routeIntersectsPolygon(geometry: LngLat[], ring: LngLat[]): boolean {
+  const line = turf.lineString(geometry);
+  const poly = turf.polygon([ring]);
+  return turf.booleanIntersects(line, poly);
+}
+
+async function prefetchWeather2024(): Promise<void> {
+  console.log('[prefetch] Fetching Open-Meteo 2024-08-31..2024-09-02 rainfall archive...');
+  const points: WeatherSamplePoint[] = [];
+  let times: string[] = [];
+
+  for (const pt of WEATHER_SAMPLE_POINTS) {
+    const url =
+      `https://archive-api.open-meteo.com/v1/archive` +
+      `?latitude=${pt.lat}&longitude=${pt.lng}` +
+      `&start_date=2024-08-31&end_date=2024-09-02` +
+      `&hourly=precipitation&timezone=Asia%2FKolkata`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`Open-Meteo archive HTTP ${res.status} for ${pt.id}`);
+    }
+    const data = (await res.json()) as {
+      hourly?: { time?: string[]; precipitation?: Array<number | null> };
+    };
+    const rawTimes = data.hourly?.time ?? [];
+    const rawPrecip = data.hourly?.precipitation ?? [];
+
+    // Window: 2024-08-31T00:00 through 2024-09-02T00:00 IST (49 hourly entries)
+    const endIdx = rawTimes.indexOf('2024-09-02T00:00');
+    const sliceLen = endIdx >= 0 ? endIdx + 1 : Math.min(49, rawTimes.length);
+    if (times.length === 0) {
+      times = rawTimes.slice(0, sliceLen);
+    }
+    const hourlyPrecipitationMm = rawPrecip
+      .slice(0, sliceLen)
+      .map((v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0));
+
+    points.push({
+      id: pt.id,
+      name: pt.name,
+      lat: pt.lat,
+      lng: pt.lng,
+      hourlyPrecipitationMm,
+    });
+  }
+
+  const snapshot: WeatherSnapshot = {
+    source: 'Rainfall: Open-Meteo archive, 31 Aug - 2 Sep 2024',
+    startIso: '2024-08-31T00:00+05:30',
+    endIso: '2024-09-02T00:00+05:30',
+    times,
+    points,
+  };
+
+  await mkdir(path.dirname(WEATHER_OUTPUT_PATH), { recursive: true });
+  await writeFile(WEATHER_OUTPUT_PATH, JSON.stringify(snapshot, null, 2), 'utf8');
+  console.log(`[prefetch] Wrote ${WEATHER_OUTPUT_PATH} (${points.length} sample points, ${times.length} hours)`);
+}
+
+async function callGeminiFlash(prompt: string): Promise<string | null> {
+  if (!GEMINI_KEY) return null;
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  for (const model of models) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(GEMINI_KEY)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 256 },
+      }),
+    });
+    if (!res.ok) {
+      continue;
+    }
+    const data = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (text) return text;
+  }
+  return null;
+}
+
+async function prefetchGeminiCache(): Promise<void> {
+  const cache: GeminiCacheSnapshot = {
+    generatedAt: new Date().toISOString(),
+    model: 'gemini-2.5-flash',
+    parsedOrders: {
+      'singh nagar shelter, 300 people, urgent water': {
+        siteId: 'site_singhnagar',
+        siteName: 'Ajit Singh Nagar Relief Camp',
+        item: 'Water',
+        quantity: 120,
+        urgent: true,
+        note: '300 people urgent water request',
+        source: 'cache',
+      },
+    },
+    decisionWhys: {
+      'site_ggh:Medkits':
+        'GGH Vijayawada (Hospital, 1,200 pts) outranked closer Benz Circle Staging Depot because critical hospital medkit demand carries full tier priority under scarcity.',
+      'site_siddhartha:Medkits':
+        'Siddhartha Medical Relief Ward received immediate medkit allocation due to hospital tier priority and vulnerable patient load.',
+    },
+    advisories: {
+      low_confidence:
+        'Multiple sites have similar cost scores or partial stock coverage. Review hazard clearance and ETA before releasing this truck.',
+      high_risk:
+        'Proposed path intersects or passes within 300 m of an active flood or heavy-rain zone. Prefer the detour route if available.',
+    },
+  };
+
+  if (GEMINI_KEY) {
+    console.log('[prefetch] Caching Gemini Flash demo outputs...');
+    try {
+      const parsedText = await callGeminiFlash(
+        'Parse this flood relief message into strict JSON with keys siteName, item (one of Water, Medkits, Food, Blankets), quantity (integer units for 300 people), urgent (boolean): "Singh Nagar shelter, 300 people, urgent water". Return JSON only.'
+      );
+      if (parsedText) {
+        const match = parsedText.match(/\{[\s\S]*\}/);
+        if (match) {
+          const obj = JSON.parse(match[0]) as { item?: string; quantity?: number; urgent?: boolean };
+          if (obj.item === 'Water' || obj.item === 'Medkits' || obj.item === 'Food' || obj.item === 'Blankets') {
+            cache.parsedOrders['singh nagar shelter, 300 people, urgent water'] = {
+              siteId: 'site_singhnagar',
+              siteName: 'Ajit Singh Nagar Relief Camp',
+              item: obj.item,
+              quantity: Math.min(200, Math.max(40, Math.round(obj.quantity ?? 120))),
+              urgent: Boolean(obj.urgent ?? true),
+              note: 'Parsed via Gemini Flash (cached)',
+              source: 'cache',
+            };
+          }
+        }
+      }
+
+      const whyText = await callGeminiFlash(
+        'Write one concise plain-English sentence (no em dashes, no markdown, no invented road names) explaining why a flood-relief dispatcher chose GGH Vijayawada (Hospital, 85 Medkits, siteValue 0.60, cost -22.5) over closer Benz Circle Staging Depot (Depot, 35 Medkits, siteValue 0.04, cost +3.2).'
+      );
+      if (whyText) {
+        cache.decisionWhys['site_ggh:Medkits'] = whyText.replace(/\u2014/g, '-');
+      }
+    } catch (err) {
+      console.warn('[prefetch] Gemini cache call warning:', err instanceof Error ? err.message : String(err));
+    }
+  } else {
+    console.log('[prefetch] GEMINI_API_KEY not set; writing template Gemini cache.');
+  }
+
+  await mkdir(path.dirname(GEMINI_OUTPUT_PATH), { recursive: true });
+  await writeFile(GEMINI_OUTPUT_PATH, JSON.stringify(cache, null, 2), 'utf8');
+  console.log(`[prefetch] Wrote ${GEMINI_OUTPUT_PATH}`);
+}
+
 async function main() {
-  const jobs = buildPairJobs();
+  const filterIdx = process.argv.indexOf('--filter');
+  const filterSubstr = filterIdx >= 0 ? (process.argv[filterIdx + 1] ?? '').trim() : '';
+
+  const allJobs = buildPairJobs();
+  const jobs = filterSubstr ? allJobs.filter((j) => j.key.includes(filterSubstr)) : allJobs;
+  const waypoints = buildWaypointLookup();
   const provider: 'ors' | 'osrm' = ORS_KEY ? 'ors' : 'osrm';
   const delayMs = provider === 'ors' ? ORS_DELAY_MS : OSRM_DELAY_MS;
   const counter = { count: 0 };
 
+  const existing: RouteSnapshot | null =
+    filterSubstr && existsSync(ROUTES_OUTPUT_PATH)
+      ? (JSON.parse(readFileSync(ROUTES_OUTPUT_PATH, 'utf8')) as RouteSnapshot)
+      : null;
+
   console.log(
-    `[prefetch] Provider: ${provider.toUpperCase()} (${jobs.length} pairs).`
+    `[prefetch] Provider: ${provider.toUpperCase()} (${jobs.length} base pairs${filterSubstr ? `, filter="${filterSubstr}"` : ''}).`
   );
   if (provider === 'osrm') {
     console.log(
-      '[prefetch] Notice: ORS_API_KEY not set. Using OSRM fallback (flood-avoidance variants skipped in Phase 1).'
+      '[prefetch] Warning: ORS_API_KEY not set. Using OSRM fallback and skipping floodVariants.'
     );
   }
 
-  const pairs: Record<string, RouteOption[]> = {};
+  const pairs: Record<string, RouteOption[]> = existing ? { ...existing.pairs } : {};
 
   for (let i = 0; i < jobs.length; i += 1) {
     const job = jobs[i];
@@ -243,11 +477,57 @@ async function main() {
     }
 
     if ((i + 1) % 20 === 0 || i + 1 === jobs.length) {
-      console.log(`[prefetch] Progress: ${i + 1}/${jobs.length} pairs (${counter.count} requests)`);
+      console.log(`[prefetch] Base progress: ${i + 1}/${jobs.length} pairs (${counter.count} requests)`);
     }
 
     if (i + 1 < jobs.length) {
       await sleep(delayMs);
+    }
+  }
+
+  const floodVariants: Record<string, Record<string, RouteOption | 'blocked'>> =
+    existing?.floodVariants ? { ...existing.floodVariants } : {};
+
+  if (provider === 'ors') {
+    for (const shape of SAVED_FLOOD_SHAPES) {
+      floodVariants[shape.id] = floodVariants[shape.id] ? { ...floodVariants[shape.id] } : {};
+      const intersectingKeys: string[] = [];
+
+      for (const job of jobs) {
+        const options = pairs[job.key] ?? [];
+        const anyIntersects = options.some((opt) =>
+          routeIntersectsPolygon(opt.geometry, shape.polygon)
+        );
+        if (anyIntersects) {
+          intersectingKeys.push(job.key);
+        }
+      }
+
+      console.log(
+        `[prefetch] Flood shape "${shape.name}" (${shape.id}) intersects ${intersectingKeys.length} route pairs.`
+      );
+
+      for (const pairKey of intersectingKeys) {
+        const [fromId, toId] = pairKey.split('->');
+        const fromWp = waypoints.get(fromId);
+        const toWp = waypoints.get(toId);
+        if (!fromWp || !toWp) continue;
+
+        try {
+          const altList = await fetchOrsRoutes(fromWp, toWp, counter, shape.polygon);
+          const safeRoute = altList.find(
+            (opt) => !routeIntersectsPolygon(opt.geometry, shape.polygon)
+          );
+          floodVariants[shape.id][pairKey] = safeRoute ?? 'blocked';
+        } catch (err) {
+          console.warn(
+            `[prefetch] Flood variant ${shape.id}/${pairKey} blocked/error: ${err instanceof Error ? err.message : String(err)}`
+          );
+          floodVariants[shape.id][pairKey] = 'blocked';
+        }
+
+        await sleep(ORS_DELAY_MS);
+      }
     }
   }
 
@@ -256,13 +536,19 @@ async function main() {
     provider,
     requestCount: counter.count,
     pairs,
+    ...(provider === 'ors' ? { floodVariants } : {}),
   };
 
-  await mkdir(path.dirname(OUTPUT_PATH), { recursive: true });
-  await writeFile(OUTPUT_PATH, JSON.stringify(snapshot), 'utf8');
+  await mkdir(path.dirname(ROUTES_OUTPUT_PATH), { recursive: true });
+  await writeFile(ROUTES_OUTPUT_PATH, JSON.stringify(snapshot), 'utf8');
 
-  console.log(`[prefetch] Wrote ${OUTPUT_PATH}`);
-  console.log(`[prefetch] Total routing API requests: ${counter.count}`);
+  console.log(`[prefetch] Wrote ${ROUTES_OUTPUT_PATH}`);
+  console.log(`[prefetch] Total routing API requests: ${counter.count} (limit < 1,500)`);
+
+  if (!filterSubstr) {
+    await prefetchWeather2024();
+    await prefetchGeminiCache();
+  }
 }
 
 main().catch((err) => {

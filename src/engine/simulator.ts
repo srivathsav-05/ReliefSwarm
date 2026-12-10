@@ -9,18 +9,29 @@ import {
   SCENARIO_REQUESTS,
 } from '../data/vijayawada';
 import type {
+  ActiveFlood,
   AgentFeedEntry,
+  CommanderResolution,
   DecisionAlternative,
   DecisionCard,
+  GeminiCacheSnapshot,
+  GeminiParsedOrder,
+  LngLat,
   RegionalSupplier,
   ReliefOrder,
   ReliefSite,
+  RouteOption,
   RouteSnapshot,
   SimulationState,
   StockMap,
   Truck,
+  WeatherHazardReading,
+  WeatherSnapshot,
 } from '../types/domain';
+import { SUPPLY_ITEMS } from '../types/domain';
 import { computeConfidence, computeSiteValue, computeTripCost } from './cost';
+import { resolveOfflineFloodReroute } from './floodReroute';
+import { getCachedOrTemplateWhy } from './geminiClient';
 import { solveHungarian } from './hungarian';
 import {
   getRouteOption,
@@ -28,6 +39,7 @@ import {
   interpolateAlongGeometry,
   makePairKey,
 } from './routeLookup';
+import { evaluateRouteHazards, getWeatherReadingsAtSimTime } from './weather';
 
 function cloneStock(stock: StockMap): StockMap {
   return { ...stock };
@@ -84,9 +96,14 @@ export function createInitialSimulationState(): SimulationState {
     triggeredRequestIds: [],
     decisions: [],
     feed: [],
+    activeFloods: [],
+    commanderQueue: [],
+    weatherReadings: [],
+    weatherSourceLabel: 'Rainfall: Open-Meteo archive, 31 Aug - 2 Sep 2024',
     lastUpdateSimSec: 0,
     autonomousDispatches: 0,
     totalDispatches: 0,
+    totalReplans: 0,
   };
 }
 
@@ -107,6 +124,138 @@ function findNodeCoords(
   return { lat: truck.lat, lng: truck.lng };
 }
 
+function selectSafeRouteOption(
+  snapshot: RouteSnapshot | null,
+  fromId: string,
+  toId: string,
+  fromCoords: { lat: number; lng: number },
+  toCoords: { lat: number; lng: number },
+  activeFloods: ActiveFlood[],
+  weatherReadings: WeatherHazardReading[]
+): {
+  option: RouteOption;
+  variantIndex: number;
+  hazard: ReturnType<typeof evaluateRouteHazards>;
+} {
+  const key = makePairKey(fromId, toId);
+  const candidates: Array<{ option: RouteOption; variantIndex: number }> = [];
+
+  if (snapshot) {
+    // Check floodVariants first when active saved floods exist
+    for (const flood of activeFloods) {
+      if (flood.source === 'saved' && flood.shapeId) {
+        const fv = snapshot.floodVariants?.[flood.shapeId]?.[key];
+        if (fv && fv !== 'blocked') {
+          candidates.push({ option: fv, variantIndex: 99 });
+        }
+      }
+    }
+    const baseOpts = snapshot.pairs[key] ?? [];
+    baseOpts.forEach((opt, idx) => candidates.push({ option: opt, variantIndex: idx }));
+  }
+
+  if (candidates.length === 0) {
+    const fallback = getRouteOption(snapshot, fromId, toId, fromCoords, toCoords, 0);
+    const hazard = evaluateRouteHazards(fallback.option.geometry, activeFloods, weatherReadings);
+    return { option: fallback.option, variantIndex: fallback.usedVariantIndex, hazard };
+  }
+
+  let best = {
+    option: candidates[0].option,
+    variantIndex: candidates[0].variantIndex,
+    hazard: evaluateRouteHazards(candidates[0].option.geometry, activeFloods, weatherReadings),
+  };
+
+  for (let i = 1; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    const h = evaluateRouteHazards(c.option.geometry, activeFloods, weatherReadings);
+    const bestScore =
+      (best.hazard.intersectsFlood ? 1000 : 0) +
+      best.hazard.riskPenaltyMinutes +
+      best.option.durationSec / 60;
+    const candScore =
+      (h.intersectsFlood ? 1000 : 0) + h.riskPenaltyMinutes + c.option.durationSec / 60;
+    if (candScore < bestScore) {
+      best = { option: c.option, variantIndex: c.variantIndex, hazard: h };
+    }
+  }
+
+  return best;
+}
+
+// Scarcity rule:
+// If total stock < total open need for an item, fill Hospital critical needs completely first,
+// then split remaining stock among other sites in proportion to site priority weight.
+function computeScarcityOrderCaps(
+  orders: ReliefOrder[],
+  openOrderIndices: number[],
+  sites: ReliefSite[],
+  suppliers: RegionalSupplier[],
+  simTimeSec: number
+): Map<number, number> {
+  const caps = new Map<number, number>();
+
+  for (const item of SUPPLY_ITEMS) {
+    const matchingIndices = openOrderIndices.filter((idx) => orders[idx].item === item);
+    if (matchingIndices.length === 0) continue;
+
+    const totalAvail = suppliers.reduce((sum, s) => sum + s.stock[item], 0);
+    const totalNeed = matchingIndices.reduce((sum, idx) => {
+      const o = orders[idx];
+      return sum + (o.quantity - o.fulfilledQuantity - o.reservedQuantity);
+    }, 0);
+
+    if (totalAvail >= totalNeed) {
+      for (const idx of matchingIndices) {
+        const o = orders[idx];
+        caps.set(idx, o.quantity - o.fulfilledQuantity - o.reservedQuantity);
+      }
+      continue;
+    }
+
+    // Scarcity active for this item
+    const hospitalIndices = matchingIndices.filter(
+      (idx) => orders[idx].siteTier === 'Hospital'
+    );
+    const otherIndices = matchingIndices.filter((idx) => orders[idx].siteTier !== 'Hospital');
+
+    const hospitalNeed = hospitalIndices.reduce((sum, idx) => {
+      const o = orders[idx];
+      return sum + (o.quantity - o.fulfilledQuantity - o.reservedQuantity);
+    }, 0);
+
+    for (const idx of hospitalIndices) {
+      const o = orders[idx];
+      caps.set(idx, o.quantity - o.fulfilledQuantity - o.reservedQuantity);
+    }
+
+    const remainderForOthers = Math.max(0, totalAvail - hospitalNeed);
+    if (remainderForOthers === 0) {
+      for (const idx of otherIndices) {
+        caps.set(idx, 0);
+      }
+      continue;
+    }
+
+    const weights = otherIndices.map((idx) => {
+      const o = orders[idx];
+      const site = sites.find((s) => s.id === o.siteId);
+      const waitMin = Math.max(0, (simTimeSec - o.createdAtSimSec) / 60);
+      return site ? computeSiteValue(site.tier, site.vulnerable, o.item, waitMin) : 0.2;
+    });
+    const sumWeights = weights.reduce((a, b) => a + b, 0) || 1;
+
+    otherIndices.forEach((idx, i) => {
+      const o = orders[idx];
+      const remNeed = o.quantity - o.fulfilledQuantity - o.reservedQuantity;
+      const proportional = Math.floor(remainderForOthers * (weights[i] / sumWeights));
+      caps.set(idx, Math.min(remNeed, Math.max(proportional, remainderForOthers >= 20 ? 20 : 1)));
+    });
+  }
+
+  return caps;
+}
+
 interface CandidateTrip {
   truckIndex: number;
   orderIndex: number;
@@ -114,8 +263,10 @@ interface CandidateTrip {
   alt: DecisionAlternative;
   deliverableQty: number;
   plannedQty: number;
-  toSupplierDurationSec: number;
-  toSiteDurationSec: number;
+  toSupplierRoute: { option: RouteOption; variantIndex: number };
+  toSiteRoute: { option: RouteOption; variantIndex: number };
+  hazardClearance: number;
+  crossesHighRiskZone: boolean;
 }
 
 function evaluateTruckOrderOption(
@@ -124,60 +275,59 @@ function evaluateTruckOrderOption(
   site: ReliefSite,
   suppliers: RegionalSupplier[],
   simTimeSec: number,
-  snapshot: RouteSnapshot | null
-): {
-  bestSupplier: RegionalSupplier;
-  alt: DecisionAlternative;
-  deliverableQty: number;
-  plannedQty: number;
-  toSupplierDurationSec: number;
-  toSiteDurationSec: number;
-} | null {
+  snapshot: RouteSnapshot | null,
+  activeFloods: ActiveFlood[],
+  weatherReadings: WeatherHazardReading[],
+  scarcityCap: number
+): Omit<CandidateTrip, 'truckIndex' | 'orderIndex'> | null {
   const remainingNeed = order.quantity - order.fulfilledQuantity - order.reservedQuantity;
-  if (remainingNeed <= 0) return null;
+  if (remainingNeed <= 0 || scarcityCap <= 0) return null;
 
   const plannedQty = Math.min(remainingNeed, truck.capacity);
   const waitingMinutes = Math.max(0, (simTimeSec - order.createdAtSimSec) / 60);
   const siteValue = computeSiteValue(site.tier, site.vulnerable, order.item, waitingMinutes);
   const truckCoords = findNodeCoords(truck.currentLocationId, suppliers, [site], truck);
 
-  let best: {
-    bestSupplier: RegionalSupplier;
-    alt: DecisionAlternative;
-    deliverableQty: number;
-    plannedQty: number;
-    toSupplierDurationSec: number;
-    toSiteDurationSec: number;
-  } | null = null;
+  let best: Omit<CandidateTrip, 'truckIndex' | 'orderIndex'> | null = null;
 
   for (const sup of suppliers) {
     const avail = sup.stock[order.item];
     if (avail <= 0) continue;
 
-    const deliverableQty = Math.min(remainingNeed, truck.capacity, avail);
+    const deliverableQty = Math.min(remainingNeed, scarcityCap, truck.capacity, avail);
     if (deliverableQty <= 0) continue;
 
-    const legToSup = getRouteOption(
+    const legToSup = selectSafeRouteOption(
       snapshot,
       truck.currentLocationId,
       sup.id,
       truckCoords,
       { lat: sup.lat, lng: sup.lng },
-      0
+      activeFloods,
+      weatherReadings
     );
-    const legToSite = getRouteOption(
+    const legToSite = selectSafeRouteOption(
       snapshot,
       sup.id,
       site.id,
       { lat: sup.lat, lng: sup.lng },
       { lat: site.lat, lng: site.lng },
-      0
+      activeFloods,
+      weatherReadings
     );
 
     const etaMinutes =
       (legToSup.option.durationSec + LOADING_DURATION_SIM_SEC + legToSite.option.durationSec) / 60;
-    const riskPenaltyMinutes = 0; // Phase 1: baseline safe roads before hazard injection
+    const riskPenaltyMinutes = Number(
+      (legToSup.hazard.riskPenaltyMinutes + legToSite.hazard.riskPenaltyMinutes).toFixed(1)
+    );
     const cost = computeTripCost(etaMinutes, riskPenaltyMinutes, siteValue);
+    const hazardClearance = Math.min(
+      legToSup.hazard.hazardClearance,
+      legToSite.hazard.hazardClearance
+    );
+    const crossesHighRiskZone =
+      legToSup.hazard.crossesHighRiskZone || legToSite.hazard.crossesHighRiskZone;
 
     const alt: DecisionAlternative = {
       orderId: order.id,
@@ -192,17 +342,19 @@ function evaluateTruckOrderOption(
       riskPenaltyMinutes,
       siteValue: Number(siteValue.toFixed(3)),
       cost: Number(cost.toFixed(2)),
-      reasonTag: `${site.tier} priority`,
+      reasonTag: crossesHighRiskZone ? `${site.tier} (high-risk path)` : `${site.tier} priority`,
     };
 
     if (!best || alt.cost < best.alt.cost) {
       best = {
-        bestSupplier: sup,
+        supplier: sup,
         alt,
         deliverableQty,
         plannedQty,
-        toSupplierDurationSec: legToSup.option.durationSec,
-        toSiteDurationSec: legToSite.option.durationSec,
+        toSupplierRoute: { option: legToSup.option, variantIndex: legToSup.variantIndex },
+        toSiteRoute: { option: legToSite.option, variantIndex: legToSite.variantIndex },
+        hazardClearance,
+        crossesHighRiskZone,
       };
     }
   }
@@ -210,25 +362,525 @@ function evaluateTruckOrderOption(
   return best;
 }
 
-function buildDecisionWhyText(
-  truck: Truck,
-  chosen: DecisionAlternative,
-  rejected: DecisionAlternative[],
-  additionalStopsCount: number
-): string {
-  const stopSuffix =
-    additionalStopsCount > 0 ? ` Added ${additionalStopsCount} follow-on stop(s) on same load.` : '';
-  if (rejected.length === 0) {
-    return `${truck.name} assigned to ${chosen.siteName} (${chosen.siteTier}) for ${chosen.quantity} ${chosen.item} from ${chosen.supplierName}: ETA ${chosen.etaMinutes.toFixed(1)} min, siteValue ${chosen.siteValue.toFixed(2)}, cost ${chosen.cost.toFixed(1)}.${stopSuffix}`;
+export function addAdHocOrder(
+  prevState: SimulationState,
+  parsed: GeminiParsedOrder
+): SimulationState {
+  const sites = prevState.sites.map(cloneSite);
+  const site = sites.find((s) => s.id === parsed.siteId) ?? sites[0];
+  if (!site) return prevState;
+
+  site.needs[parsed.item] += parsed.quantity;
+  const orderId = `ord_${String(prevState.orders.length + 1).padStart(2, '0')}`;
+  const createdAt = prevState.simTimeSec;
+
+  const newOrder: ReliefOrder = {
+    id: orderId,
+    siteId: site.id,
+    siteName: site.name,
+    siteTier: site.tier,
+    item: parsed.item,
+    quantity: parsed.quantity,
+    reservedQuantity: 0,
+    fulfilledQuantity: 0,
+    status: 'created',
+    createdAtSimSec: createdAt,
+    reservedAtSimSec: null,
+    pickedUpAtSimSec: null,
+    deliveredAtSimSec: null,
+    assignedTruckId: null,
+    assignedSupplierId: null,
+  };
+
+  const feedEntry: AgentFeedEntry = {
+    id: `feed_intake_${prevState.feed.length + 1}_${Math.round(createdAt)}`,
+    simTimeSec: createdAt,
+    agent: 'triage',
+    agentLabel: 'Supply & Triage',
+    message: `Intake (${parsed.source}): ${site.name} (${site.tier}) requests ${parsed.quantity} ${parsed.item}${parsed.urgent ? ' [URGENT]' : ''}.`,
+  };
+
+  return {
+    ...prevState,
+    sites,
+    orders: [...prevState.orders, newOrder],
+    feed: [feedEntry, ...prevState.feed].slice(0, 100),
+  };
+}
+
+export function applyInjectedFlood(
+  prevState: SimulationState,
+  flood: ActiveFlood,
+  snapshot: RouteSnapshot | null,
+  onlineOverrides?: Map<string, { status: 'rerouted' | 'blocked'; option: RouteOption | null }>,
+  geminiCache: GeminiCacheSnapshot | null = null
+): SimulationState {
+  const activeFloods = [...prevState.activeFloods, flood];
+  const trucks = prevState.trucks.map(cloneTruck);
+  const commanderQueue = [...prevState.commanderQueue];
+  const newFeed: AgentFeedEntry[] = [];
+  let feedCounter = prevState.feed.length;
+  let totalReplans = prevState.totalReplans;
+  let totalDispatches = prevState.totalDispatches;
+  let autonomousDispatches = prevState.autonomousDispatches;
+
+  const pushFeed = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
+    feedCounter += 1;
+    newFeed.push({
+      id: `feed_flood_${feedCounter}_${Math.round(prevState.simTimeSec)}`,
+      simTimeSec: prevState.simTimeSec,
+      agent,
+      agentLabel,
+      message,
+    });
+  };
+
+  pushFeed(
+    'weather',
+    'Weather & Hazard',
+    `Flood polygon active: ${flood.name} (${flood.source}). Scanning all truck routes.`
+  );
+
+  for (const truck of trucks) {
+    if (
+      (truck.status !== 'en_route_supplier' && truck.status !== 'en_route_site') ||
+      !truck.activeLeg
+    ) {
+      continue;
+    }
+
+    const hazardCheck = evaluateRouteHazards(
+      truck.activeLeg.geometry,
+      [flood],
+      prevState.weatherReadings
+    );
+    if (!hazardCheck.intersectsFlood) continue;
+
+    const leg = truck.activeLeg;
+    const origRemainingMin = Math.max(
+      0.5,
+      (leg.totalDurationSec - leg.elapsedSec) / 60
+    );
+
+    let rerouteOption: RouteOption | null = null;
+    let rerouteGeom: LngLat[] = leg.geometry;
+    let rerouteDurationSec = leg.totalDurationSec;
+    let rerouteVariantIndex = leg.variantIndex;
+    let isBlocked = false;
+    let backtrackNote = '';
+
+    const onlineRes = onlineOverrides?.get(truck.id);
+    if (onlineRes) {
+      if (onlineRes.status === 'rerouted' && onlineRes.option) {
+        rerouteOption = onlineRes.option;
+        rerouteGeom = onlineRes.option.geometry;
+        rerouteDurationSec = onlineRes.option.durationSec;
+        rerouteVariantIndex = 88;
+      } else {
+        isBlocked = true;
+      }
+    } else if (snapshot) {
+      const offlineRes = resolveOfflineFloodReroute({
+        truck,
+        leg,
+        activeFloods,
+        snapshot,
+      });
+      if (offlineRes.status === 'rerouted' && offlineRes.option) {
+        rerouteOption = offlineRes.option;
+        rerouteGeom = offlineRes.geometry;
+        rerouteDurationSec = offlineRes.totalDurationSec;
+        rerouteVariantIndex = offlineRes.variantIndex;
+        if (!offlineRes.sharesCurrentRoad && offlineRes.backtrackPenaltySec > 0) {
+          backtrackNote = ` (backtrack +${Math.round(offlineRes.backtrackPenaltySec / 60)}m)`;
+        }
+      } else {
+        isBlocked = true;
+      }
+    } else {
+      isBlocked = true;
+    }
+
+    if (isBlocked || !rerouteOption) {
+      pushFeed(
+        'route',
+        'Route Safety',
+        `BLOCKED: ${truck.name} leg ${leg.routeKey} hits ${flood.name} with no safe cached detour. Escalating to Human Commander.`
+      );
+      const holdingFrom = truck.status;
+      truck.status = 'holding';
+      truck.resumeStatus = holdingFrom;
+
+      const targetSiteId = truck.stops[0]?.siteId ?? leg.targetId;
+      const targetSite = prevState.sites.find((s) => s.id === targetSiteId);
+      const item = truck.stops[0]?.item ?? 'Water';
+      const qty = truck.stops[0]?.quantity ?? 0;
+
+      const blockedAlt: DecisionAlternative = {
+        orderId: truck.stops[0]?.orderId ?? 'enroute',
+        siteId: targetSiteId,
+        siteName: targetSite?.name ?? leg.toLabel,
+        siteTier: targetSite?.tier ?? 'Shelter',
+        supplierId: truck.assignedSupplierId ?? 'enroute',
+        supplierName: leg.fromLabel,
+        item,
+        quantity: qty,
+        etaMinutes: Number((origRemainingMin + 30).toFixed(1)),
+        riskPenaltyMinutes: 30,
+        siteValue: 0.5,
+        cost: Number((origRemainingMin + 30 - 30).toFixed(1)),
+        reasonTag: 'Blocked by flood',
+      };
+
+      const conf = computeConfidence({
+        bestCost: blockedAlt.cost,
+        secondBestCost: null,
+        hazardClearance: 0,
+        dataFreshness: 1,
+        stockCertainty: 1,
+      });
+
+      commanderQueue.push({
+        id: `cmd_reroute_${truck.id}_${Math.round(prevState.simTimeSec)}_${commanderQueue.length + 1}`,
+        createdAtSimSec: prevState.simTimeSec,
+        remainingWallSec: 20,
+        truckId: truck.id,
+        truckName: truck.name,
+        reason: `Route ${leg.routeKey} blocked by ${flood.name}`,
+        mode: 'reroute',
+        confidence: conf,
+        primaryOption: blockedAlt,
+        rerouteOption: null,
+        primaryGeometry: leg.geometry,
+        primaryDurationSec: leg.totalDurationSec,
+        primaryVariantIndex: leg.variantIndex,
+        additionalStops: [],
+        safestAction: 'reject',
+        advisoryText:
+          geminiCache?.advisories.high_risk ??
+          `All cached routes for ${leg.routeKey} intersect ${flood.name}. Reject to abort leg safely or Approve to force crossing.`,
+      });
+      continue;
+    }
+
+    const detourHazard = evaluateRouteHazards(
+      rerouteGeom,
+      activeFloods,
+      prevState.weatherReadings
+    );
+    const deltaMin = Number((rerouteDurationSec / 60 - origRemainingMin).toFixed(1));
+    const detourConfidence = computeConfidence({
+      bestCost: rerouteDurationSec / 60 + detourHazard.riskPenaltyMinutes,
+      secondBestCost: origRemainingMin + 30,
+      hazardClearance: detourHazard.hazardClearance,
+      dataFreshness: 1,
+      stockCertainty: 1,
+    });
+
+    if (!detourCheckNeedsCommander(detourHazard.crossesHighRiskZone, detourConfidence.total)) {
+      truck.activeLeg = {
+        ...leg,
+        variantIndex: rerouteVariantIndex,
+        geometry: rerouteGeom,
+        totalDurationSec: rerouteDurationSec,
+        elapsedSec: 0,
+        etaMinutes: Number((rerouteDurationSec / 60).toFixed(1)),
+      };
+      totalReplans += 1;
+      totalDispatches += 1;
+      autonomousDispatches += 1;
+
+      pushFeed(
+        'route',
+        'Route Safety',
+        `Rerouted ${truck.name} around ${flood.name}${backtrackNote}: ${deltaMin >= 0 ? '+' : ''}${deltaMin} min.`
+      );
+      pushFeed(
+        'dispatcher',
+        'Dispatcher',
+        `${truck.name} detour verified clear of flood (confidence ${detourConfidence.total.toFixed(2)}) -> auto-approved.`
+      );
+    } else {
+      const holdingFrom = truck.status;
+      truck.status = 'holding';
+      truck.resumeStatus = holdingFrom;
+
+      const targetSiteId = truck.stops[0]?.siteId ?? leg.targetId;
+      const targetSite = prevState.sites.find((s) => s.id === targetSiteId);
+      const item = truck.stops[0]?.item ?? 'Water';
+      const qty = truck.stops[0]?.quantity ?? 0;
+
+      const origAlt: DecisionAlternative = {
+        orderId: truck.stops[0]?.orderId ?? 'enroute',
+        siteId: targetSiteId,
+        siteName: targetSite?.name ?? leg.toLabel,
+        siteTier: targetSite?.tier ?? 'Shelter',
+        supplierId: truck.assignedSupplierId ?? 'enroute',
+        supplierName: leg.fromLabel,
+        item,
+        quantity: qty,
+        etaMinutes: Number(origRemainingMin.toFixed(1)),
+        riskPenaltyMinutes: 30,
+        siteValue: 0.5,
+        cost: Number((origRemainingMin + 30).toFixed(1)),
+        reasonTag: 'Crosses flood',
+      };
+      const detourAlt: DecisionAlternative = {
+        ...origAlt,
+        etaMinutes: Number((rerouteDurationSec / 60).toFixed(1)),
+        riskPenaltyMinutes: detourHazard.riskPenaltyMinutes,
+        cost: Number((rerouteDurationSec / 60 + detourHazard.riskPenaltyMinutes).toFixed(1)),
+        reasonTag: 'Safe detour',
+      };
+
+      pushFeed(
+        'route',
+        'Route Safety',
+        `${truck.name} intersects ${flood.name}. Detour found (${deltaMin >= 0 ? '+' : ''}${deltaMin} min) with confidence ${detourConfidence.total.toFixed(2)} -> holding for Human Commander.`
+      );
+
+      commanderQueue.push({
+        id: `cmd_reroute_${truck.id}_${Math.round(prevState.simTimeSec)}_${commanderQueue.length + 1}`,
+        createdAtSimSec: prevState.simTimeSec,
+        remainingWallSec: 20,
+        truckId: truck.id,
+        truckName: truck.name,
+        reason: `${truck.name} detour around ${flood.name} needs confirmation`,
+        mode: 'reroute',
+        confidence: detourConfidence,
+        primaryOption: origAlt,
+        rerouteOption: detourAlt,
+        rerouteGeometry: rerouteGeom,
+        rerouteDurationSec,
+        rerouteVariantIndex,
+        primaryGeometry: leg.geometry,
+        primaryDurationSec: leg.totalDurationSec,
+        primaryVariantIndex: leg.variantIndex,
+        additionalStops: [],
+        safestAction: 'reroute',
+        advisoryText:
+          geminiCache?.advisories.high_risk ??
+          `Detour avoids ${flood.name} with +${Math.max(0, deltaMin).toFixed(1)} min ETA delta. Choose Reroute for lowest hazard exposure.`,
+      });
+    }
   }
-  const topRejected = rejected[0];
-  return `${chosen.siteName} (${chosen.siteTier}, value ${chosen.siteValue.toFixed(2)}, ETA ${chosen.etaMinutes.toFixed(1)} min, cost ${chosen.cost.toFixed(1)}) outranked ${topRejected.siteName} (${topRejected.siteTier}, value ${topRejected.siteValue.toFixed(2)}, ETA ${topRejected.etaMinutes.toFixed(1)} min, cost ${topRejected.cost.toFixed(1)}).${stopSuffix}`;
+
+  return {
+    ...prevState,
+    activeFloods,
+    trucks,
+    commanderQueue,
+    totalReplans,
+    totalDispatches,
+    autonomousDispatches,
+    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
+  };
+}
+
+function detourCheckNeedsCommander(crossesHighRisk: boolean, confidenceTotal: number): boolean {
+  return crossesHighRisk || confidenceTotal < AUTONOMY_CONFIDENCE_THRESHOLD;
+}
+
+export function resolveCommanderRequest(
+  prevState: SimulationState,
+  requestId: string,
+  action: CommanderResolution,
+  isTimeout = false
+): SimulationState {
+  const reqIdx = prevState.commanderQueue.findIndex((c) => c.id === requestId);
+  if (reqIdx < 0) return prevState;
+
+  const req = prevState.commanderQueue[reqIdx];
+  const commanderQueue = prevState.commanderQueue.filter((c) => c.id !== requestId);
+  const trucks = prevState.trucks.map(cloneTruck);
+  const suppliers = prevState.suppliers.map(cloneSupplier);
+  const orders = prevState.orders.map((o) => ({ ...o }));
+  const truck = trucks.find((t) => t.id === req.truckId);
+
+  let totalDispatches = prevState.totalDispatches + 1;
+  let totalReplans = prevState.totalReplans;
+  const newDecisions = [...prevState.decisions];
+  const newFeed = [...prevState.feed];
+
+  const addFeed = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
+    newFeed.unshift({
+      id: `feed_cmd_${newFeed.length + 1}_${Math.round(prevState.simTimeSec)}`,
+      simTimeSec: prevState.simTimeSec,
+      agent,
+      agentLabel,
+      message,
+    });
+  };
+
+  if (isTimeout) {
+    addFeed(
+      'dispatcher',
+      'Dispatcher',
+      `Auto-applied after 20 s timeout (${action}) for ${req.truckName}.`
+    );
+  } else {
+    addFeed(
+      'dispatcher',
+      'Dispatcher',
+      `Human Commander selected ${action.toUpperCase()} for ${req.truckName}.`
+    );
+  }
+
+  if (truck) {
+    if (req.mode === 'dispatch') {
+      if (action === 'reject') {
+        // Release reserved supplier stock & clear pending stops
+        const sup = suppliers.find((s) => s.id === req.primaryOption.supplierId);
+        for (const stop of truck.stops) {
+          if (sup) {
+            const releaseQty = Math.min(stop.quantity, sup.reserved[stop.item]);
+            sup.reserved[stop.item] -= releaseQty;
+            sup.stock[stop.item] += releaseQty;
+          }
+          const ord = orders.find((o) => o.id === stop.orderId);
+          if (ord) {
+            ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
+            ord.status = ord.fulfilledQuantity > 0 ? 'partially_delivered' : 'created';
+            if (ord.reservedQuantity === 0) {
+              ord.assignedTruckId = null;
+              ord.assignedSupplierId = null;
+            }
+          }
+        }
+        truck.stops = [];
+        truck.assignedSupplierId = null;
+        truck.activeLeg = null;
+        truck.status = 'idle';
+        truck.resumeStatus = undefined;
+      } else {
+        // Approve or Reroute dispatch -> launch en_route_supplier
+        const useReroute = action === 'reroute' && req.rerouteOption && req.rerouteGeometry;
+        const chosen = useReroute ? req.rerouteOption! : req.primaryOption;
+        const toSupGeom = req.toSupplierGeometry ?? req.primaryGeometry;
+        const toSupDur = req.toSupplierDurationSec ?? req.primaryDurationSec;
+        const sup = suppliers.find((s) => s.id === chosen.supplierId);
+
+        truck.status = 'en_route_supplier';
+        truck.resumeStatus = undefined;
+        truck.assignedSupplierId = chosen.supplierId;
+        truck.activeLeg = {
+          kind: 'to_supplier',
+          fromLabel: truck.currentLocationId === truck.id ? truck.name : 'Current site',
+          toLabel: sup?.name ?? chosen.supplierName,
+          targetId: chosen.supplierId,
+          routeKey: makePairKey(truck.currentLocationId, chosen.supplierId),
+          variantIndex: req.toSupplierVariantIndex ?? 0,
+          geometry: toSupGeom,
+          totalDurationSec: toSupDur,
+          elapsedSec: 0,
+          etaMinutes: Number((toSupDur / 60).toFixed(1)),
+        };
+
+        newDecisions.unshift({
+          id: `dec_${newDecisions.length + 1}`,
+          simTimeSec: prevState.simTimeSec,
+          truckId: truck.id,
+          truckName: truck.name,
+          chosen,
+          additionalStops: req.additionalStops.map((s) => ({
+            siteName: s.siteName,
+            item: s.item,
+            quantity: s.quantity,
+            etaMinutes: s.etaMinutes,
+          })),
+          alternatives: req.rerouteOption && !useReroute ? [req.rerouteOption] : [],
+          confidence: req.confidence,
+          autonomous: false,
+          whyText: isTimeout
+            ? `Auto-applied after 20 s timeout (${action}): ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, confidence ${req.confidence.total.toFixed(2)}).`
+            : `Commander ${action}: ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, ETA ${chosen.etaMinutes.toFixed(1)} min).`,
+        });
+      }
+    } else {
+      // Reroute mode for an already-moving truck
+      if (action === 'reroute' && req.rerouteOption && req.rerouteGeometry && truck.activeLeg) {
+        truck.activeLeg = {
+          ...truck.activeLeg,
+          geometry: req.rerouteGeometry,
+          totalDurationSec: req.rerouteDurationSec ?? truck.activeLeg.totalDurationSec,
+          variantIndex: req.rerouteVariantIndex ?? 99,
+          elapsedSec: 0,
+          etaMinutes: Number(((req.rerouteDurationSec ?? truck.activeLeg.totalDurationSec) / 60).toFixed(1)),
+        };
+        truck.status = truck.resumeStatus ?? 'en_route_site';
+        truck.resumeStatus = undefined;
+        totalReplans += 1;
+      } else if (action === 'approve') {
+        truck.status = truck.resumeStatus ?? 'en_route_site';
+        truck.resumeStatus = undefined;
+      } else {
+        // Reject blocked leg -> cancel unpicked reservation or park safely
+        if (truck.resumeStatus === 'en_route_supplier') {
+          const sup = suppliers.find((s) => s.id === truck.assignedSupplierId);
+          for (const stop of truck.stops) {
+            if (sup) {
+              const rel = Math.min(stop.quantity, sup.reserved[stop.item]);
+              sup.reserved[stop.item] -= rel;
+              sup.stock[stop.item] += rel;
+            }
+            const ord = orders.find((o) => o.id === stop.orderId);
+            if (ord) {
+              ord.reservedQuantity = Math.max(0, ord.reservedQuantity - stop.quantity);
+              ord.status = ord.fulfilledQuantity > 0 ? 'partially_delivered' : 'created';
+            }
+          }
+          truck.stops = [];
+          truck.assignedSupplierId = null;
+        }
+        truck.activeLeg = null;
+        truck.status = 'idle';
+        truck.resumeStatus = undefined;
+      }
+    }
+  }
+
+  return {
+    ...prevState,
+    commanderQueue,
+    trucks,
+    suppliers,
+    orders,
+    decisions: newDecisions.slice(0, 40),
+    feed: newFeed.slice(0, 100),
+    totalDispatches,
+    totalReplans,
+  };
+}
+
+export function tickCommanderQueue(
+  prevState: SimulationState,
+  dtWallSec: number
+): SimulationState {
+  if (prevState.commanderQueue.length === 0) return prevState;
+  const head = prevState.commanderQueue[0];
+  const nextRemaining = Math.max(0, head.remainingWallSec - dtWallSec);
+
+  if (nextRemaining <= 0) {
+    return resolveCommanderRequest(prevState, head.id, head.safestAction, true);
+  }
+
+  const nextQueue = [
+    { ...head, remainingWallSec: nextRemaining },
+    ...prevState.commanderQueue.slice(1),
+  ];
+  return {
+    ...prevState,
+    commanderQueue: nextQueue,
+  };
 }
 
 export function stepSimulation(
   prevState: SimulationState,
   dtSimSeconds: number,
-  snapshot: RouteSnapshot | null
+  snapshot: RouteSnapshot | null,
+  weatherSnapshot: WeatherSnapshot | null = null,
+  liveWeatherReadings: WeatherHazardReading[] | null = null,
+  geminiCache: GeminiCacheSnapshot | null = null
 ): SimulationState {
   if (prevState.runState !== 'running') {
     return prevState;
@@ -240,6 +892,7 @@ export function stepSimulation(
   const trucks = prevState.trucks.map(cloneTruck);
   const orders: ReliefOrder[] = prevState.orders.map((o) => ({ ...o }));
   const triggeredRequestIds = [...prevState.triggeredRequestIds];
+  const commanderQueue = [...prevState.commanderQueue];
   const newDecisions: DecisionCard[] = [];
   const newFeed: AgentFeedEntry[] = [];
   let feedCounter = prevState.feed.length;
@@ -257,6 +910,23 @@ export function stepSimulation(
       message,
     });
   };
+
+  // Update Weather & Hazard readings for current sim hour
+  const weatherReadings =
+    liveWeatherReadings && liveWeatherReadings.length > 0
+      ? liveWeatherReadings
+      : getWeatherReadingsAtSimTime(weatherSnapshot, nextSimTime);
+
+  const prevHour = Math.floor(prevState.simTimeSec / 3600);
+  const nextHour = Math.floor(nextSimTime / 3600);
+  if (weatherReadings.length > 0 && (nextHour > prevHour || prevState.weatherReadings.length === 0)) {
+    const maxPt = weatherReadings.reduce((a, b) => (b.precipitationMm > a.precipitationMm ? b : a));
+    pushFeed(
+      'weather',
+      'Weather & Hazard',
+      `Rainfall update: peak ${maxPt.precipitationMm.toFixed(1)} mm/h at ${maxPt.pointName} (risk ${maxPt.risk.toFixed(2)}).`
+    );
+  }
 
   // 1. Trigger scheduled scenario requests
   for (const req of SCENARIO_REQUESTS) {
@@ -292,8 +962,12 @@ export function stepSimulation(
     }
   }
 
-  // 2. Advance moving / loading trucks
+  // 2. Advance moving / loading trucks (holding trucks stay paused at current position)
   for (const truck of trucks) {
+    if (truck.status === 'holding') {
+      continue;
+    }
+
     if (truck.status === 'en_route_supplier' && truck.activeLeg) {
       truck.activeLeg.elapsedSec += dtSimSeconds * truck.speedMultiplier;
       const progress = truck.activeLeg.elapsedSec / truck.activeLeg.totalDurationSec;
@@ -333,13 +1007,14 @@ export function stepSimulation(
         if (firstStop && sup) {
           const site = sites.find((s) => s.id === firstStop.siteId);
           if (site) {
-            const leg = getRouteOption(
+            const leg = selectSafeRouteOption(
               snapshot,
               sup.id,
               site.id,
               { lat: sup.lat, lng: sup.lng },
               { lat: site.lat, lng: site.lng },
-              0
+              prevState.activeFloods,
+              weatherReadings
             );
             truck.status = 'en_route_site';
             truck.activeLeg = {
@@ -348,7 +1023,7 @@ export function stepSimulation(
               toLabel: site.name,
               targetId: site.id,
               routeKey: makePairKey(sup.id, site.id),
-              variantIndex: leg.usedVariantIndex,
+              variantIndex: leg.variantIndex,
               geometry: leg.option.geometry,
               totalDurationSec: leg.option.durationSec,
               elapsedSec: 0,
@@ -407,18 +1082,18 @@ export function stepSimulation(
           );
         }
 
-        // Continue to next stop if multi-stop, else park idle at current site
         const nextStop = truck.stops[0];
         if (nextStop && deliveredSite) {
           const nextSite = sites.find((s) => s.id === nextStop.siteId);
           if (nextSite) {
-            const leg = getRouteOption(
+            const leg = selectSafeRouteOption(
               snapshot,
               deliveredSite.id,
               nextSite.id,
               { lat: deliveredSite.lat, lng: deliveredSite.lng },
               { lat: nextSite.lat, lng: nextSite.lng },
-              0
+              prevState.activeFloods,
+              weatherReadings
             );
             truck.status = 'en_route_site';
             truck.activeLeg = {
@@ -427,7 +1102,7 @@ export function stepSimulation(
               toLabel: nextSite.name,
               targetId: nextSite.id,
               routeKey: makePairKey(deliveredSite.id, nextSite.id),
-              variantIndex: leg.usedVariantIndex,
+              variantIndex: leg.variantIndex,
               geometry: leg.option.geometry,
               totalDurationSec: leg.option.durationSec,
               elapsedSec: 0,
@@ -447,7 +1122,7 @@ export function stepSimulation(
     }
   }
 
-  // 3. Decision Engine v1: Round 1 Hungarian matching + Round 2+ multi-stop assignment
+  // 3. Decision Engine: Scarcity Caps + Round 1 Hungarian + Round 2+ Multi-stop + Commander Gate
   const idleTruckIndices: number[] = [];
   trucks.forEach((t, idx) => {
     if (t.status === 'idle' && totalCargo(t.cargo) === 0) {
@@ -470,6 +1145,14 @@ export function stepSimulation(
   });
 
   if (idleTruckIndices.length > 0 && openOrderIndices.length > 0) {
+    const scarcityCaps = computeScarcityOrderCaps(
+      orders,
+      openOrderIndices,
+      sites,
+      suppliers,
+      nextSimTime
+    );
+
     const candidateLookup = new Map<string, CandidateTrip>();
     const costMatrix: number[][] = [];
     const truckAllOptions = new Map<number, CandidateTrip[]>();
@@ -489,13 +1172,17 @@ export function stepSimulation(
           continue;
         }
 
+        const cap = scarcityCaps.get(orderIdx) ?? 0;
         const evalResult = evaluateTruckOrderOption(
           truck,
           order,
           site,
           suppliers,
           nextSimTime,
-          snapshot
+          snapshot,
+          prevState.activeFloods,
+          weatherReadings,
+          cap
         );
         if (!evalResult) {
           rowCosts.push(Infinity);
@@ -505,12 +1192,7 @@ export function stepSimulation(
         const candidate: CandidateTrip = {
           truckIndex: truckIdx,
           orderIndex: orderIdx,
-          supplier: evalResult.bestSupplier,
-          alt: evalResult.alt,
-          deliverableQty: evalResult.deliverableQty,
-          plannedQty: evalResult.plannedQty,
-          toSupplierDurationSec: evalResult.toSupplierDurationSec,
-          toSiteDurationSec: evalResult.toSiteDurationSec,
+          ...evalResult,
         };
         candidateLookup.set(`${r}:${c}`, candidate);
         rowOptions.push(candidate);
@@ -531,10 +1213,16 @@ export function stepSimulation(
       allOptions: CandidateTrip[];
       remainingCap: number;
       lastSiteId: string;
-      additionalStops: DecisionCard['additionalStops'];
+      additionalStops: Array<{
+        orderId: string;
+        siteId: string;
+        siteName: string;
+        item: ReliefOrder['item'];
+        quantity: number;
+        etaMinutes: number;
+      }>;
     }> = [];
 
-    // Apply Round 1 Hungarian matches and reserve supplier stock immediately
     for (const m of matched) {
       const candidate = candidateLookup.get(`${m.row}:${m.col}`);
       if (!candidate) continue;
@@ -543,8 +1231,10 @@ export function stepSimulation(
       const order = orders[candidate.orderIndex];
       const sup = candidate.supplier;
       const avail = sup.stock[order.item];
+      const cap = scarcityCaps.get(candidate.orderIndex) ?? order.quantity;
       const reserveQty = Math.min(
         order.quantity - order.fulfilledQuantity - order.reservedQuantity,
+        cap,
         truck.capacity,
         avail
       );
@@ -553,11 +1243,7 @@ export function stepSimulation(
       sup.stock[order.item] -= reserveQty;
       sup.reserved[order.item] += reserveQty;
       order.reservedQuantity += reserveQty;
-      if (order.fulfilledQuantity === 0) {
-        order.status = 'reserved';
-      } else {
-        order.status = 'partially_delivered';
-      }
+      order.status = order.fulfilledQuantity === 0 ? 'reserved' : 'partially_delivered';
       order.assignedTruckId = truck.id;
       order.assignedSupplierId = sup.id;
       if (order.reservedAtSimSec === null) {
@@ -566,16 +1252,6 @@ export function stepSimulation(
       claimedOrderIndices.add(candidate.orderIndex);
 
       const site = sites.find((s) => s.id === order.siteId)!;
-      const legToSup = getRouteOption(
-        snapshot,
-        truck.currentLocationId,
-        sup.id,
-        { lat: truck.lat, lng: truck.lng },
-        { lat: sup.lat, lng: sup.lng },
-        0
-      );
-
-      truck.status = 'en_route_supplier';
       truck.assignedSupplierId = sup.id;
       truck.stops = [
         {
@@ -584,21 +1260,9 @@ export function stepSimulation(
           item: order.item,
           quantity: reserveQty,
           routeKey: makePairKey(sup.id, site.id),
-          etaMinutes: Number((candidate.toSiteDurationSec / 60).toFixed(1)),
+          etaMinutes: Number((candidate.toSiteRoute.option.durationSec / 60).toFixed(1)),
         },
       ];
-      truck.activeLeg = {
-        kind: 'to_supplier',
-        fromLabel: truck.currentLocationId === truck.id ? truck.name : 'Current site',
-        toLabel: sup.name,
-        targetId: sup.id,
-        routeKey: makePairKey(truck.currentLocationId, sup.id),
-        variantIndex: legToSup.usedVariantIndex,
-        geometry: legToSup.option.geometry,
-        totalDurationSec: legToSup.option.durationSec,
-        elapsedSec: 0,
-        etaMinutes: Number((legToSup.option.durationSec / 60).toFixed(1)),
-      };
 
       assignedTrucks.push({
         truck,
@@ -611,7 +1275,7 @@ export function stepSimulation(
       });
     }
 
-    // Round 2+: Add extra stops from same supplier while capacity >= 20 & stock remain
+    // Round 2+: Multi-stop chaining from same supplier (skip extras < 20 units)
     for (const item of assignedTrucks) {
       let guard = 0;
       while (item.remainingCap >= 20 && guard < 2) {
@@ -628,32 +1292,36 @@ export function stepSimulation(
         for (const orderIdx of openOrderIndices) {
           if (claimedOrderIndices.has(orderIdx)) continue;
           const ord = orders[orderIdx];
-          const unreserved = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
+          const cap = scarcityCaps.get(orderIdx) ?? 0;
+          const unreserved = Math.min(
+            cap,
+            ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity
+          );
           if (unreserved < 20) continue;
 
           const avail = item.supplier.stock[ord.item];
           if (avail < 20) continue;
-
-          // Only chain multi-stop orders whose site->site leg is in the cached neighbor table
           if (!hasCachedRoute(snapshot, item.lastSiteId, ord.siteId)) continue;
 
           const lastSite = sites.find((s) => s.id === item.lastSiteId);
           const nextSite = sites.find((s) => s.id === ord.siteId);
           if (!lastSite || !nextSite) continue;
 
-          const leg = getRouteOption(
+          const leg = selectSafeRouteOption(
             snapshot,
             lastSite.id,
             nextSite.id,
             { lat: lastSite.lat, lng: lastSite.lng },
             { lat: nextSite.lat, lng: nextSite.lng },
-            0
+            prevState.activeFloods,
+            weatherReadings
           );
+          if (leg.hazard.intersectsFlood) continue;
 
           const etaMin = leg.option.durationSec / 60;
           const waitMin = Math.max(0, (nextSimTime - ord.createdAtSimSec) / 60);
           const sv = computeSiteValue(nextSite.tier, nextSite.vulnerable, ord.item, waitMin);
-          const incrementalCost = computeTripCost(etaMin, 0, sv);
+          const incrementalCost = computeTripCost(etaMin, leg.hazard.riskPenaltyMinutes, sv);
 
           if (incrementalCost < 0 && (!bestExtra || incrementalCost < bestExtra.cost)) {
             const qty = Math.min(unreserved, item.remainingCap, avail);
@@ -693,6 +1361,8 @@ export function stepSimulation(
           etaMinutes: bestExtra.etaMin,
         });
         item.additionalStops.push({
+          orderId: bestExtra.order.id,
+          siteId: bestExtra.site.id,
           siteName: bestExtra.site.name,
           item: bestExtra.order.item,
           quantity: bestExtra.qty,
@@ -702,7 +1372,7 @@ export function stepSimulation(
         item.lastSiteId = bestExtra.site.id;
       }
 
-      // Emit Decision Card + Agent Feed lines
+      // Confidence, 4-Agent Debate, and Human Commander Gate
       const chosenAlt = item.primaryCandidate.alt;
       const unclaimedAlternatives = item.allOptions
         .filter((opt) => !claimedOrderIndices.has(opt.orderIndex))
@@ -725,35 +1395,16 @@ export function stepSimulation(
       const confidence = computeConfidence({
         bestCost: chosenAlt.cost,
         secondBestCost,
-        hazardClearance: 1.0,
+        hazardClearance: item.primaryCandidate.hazardClearance,
         dataFreshness: 1.0,
         stockCertainty,
       });
 
-      const autonomous = confidence.total >= AUTONOMY_CONFIDENCE_THRESHOLD;
-      totalDispatches += 1;
-      if (autonomous) autonomousDispatches += 1;
+      const needsCommander =
+        confidence.total < AUTONOMY_CONFIDENCE_THRESHOLD ||
+        item.primaryCandidate.crossesHighRiskZone;
 
-      decisionCounter += 1;
-      const whyText = buildDecisionWhyText(
-        item.truck,
-        chosenAlt,
-        rejected,
-        item.additionalStops.length
-      );
-
-      newDecisions.push({
-        id: `dec_${decisionCounter}`,
-        simTimeSec: nextSimTime,
-        truckId: item.truck.id,
-        truckName: item.truck.name,
-        chosen: chosenAlt,
-        additionalStops: item.additionalStops,
-        alternatives: rejected,
-        confidence,
-        autonomous,
-        whyText,
-      });
+      const toSupRoute = item.primaryCandidate.toSupplierRoute;
 
       pushFeed(
         'triage',
@@ -763,13 +1414,113 @@ export function stepSimulation(
       pushFeed(
         'route',
         'Route Safety',
-        `No active hazards (Phase 1). Cached road route, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
+        item.primaryCandidate.crossesHighRiskZone
+          ? `WARNING: ${item.truck.name} route passes through high-risk hazard zone (risk penalty +${chosenAlt.riskPenaltyMinutes} min).`
+          : prevState.activeFloods.length > 0 || weatherReadings.length > 0
+            ? `Checked active floods and rainfall: ${item.truck.name} path clear, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
+            : `No active hazards. Cached road route, ETA ${chosenAlt.etaMinutes.toFixed(1)} min.`
       );
-      pushFeed(
-        'dispatcher',
-        'Dispatcher',
-        `Dispatched ${item.truck.name} (cost ${chosenAlt.cost.toFixed(1)}, confidence ${confidence.total.toFixed(2)}) -> ${autonomous ? 'auto-approved' : 'flagged'}.`
-      );
+
+      if (!needsCommander) {
+        item.truck.status = 'en_route_supplier';
+        item.truck.activeLeg = {
+          kind: 'to_supplier',
+          fromLabel: item.truck.currentLocationId === item.truck.id ? item.truck.name : 'Current site',
+          toLabel: item.supplier.name,
+          targetId: item.supplier.id,
+          routeKey: makePairKey(item.truck.currentLocationId, item.supplier.id),
+          variantIndex: toSupRoute.variantIndex,
+          geometry: toSupRoute.option.geometry,
+          totalDurationSec: toSupRoute.option.durationSec,
+          elapsedSec: 0,
+          etaMinutes: Number((toSupRoute.option.durationSec / 60).toFixed(1)),
+        };
+
+        totalDispatches += 1;
+        autonomousDispatches += 1;
+        decisionCounter += 1;
+
+        const whyText = getCachedOrTemplateWhy({
+          truckName: item.truck.name,
+          chosen: chosenAlt,
+          rejected,
+          additionalStopsCount: item.additionalStops.length,
+          geminiCache,
+        });
+
+        newDecisions.push({
+          id: `dec_${decisionCounter}`,
+          simTimeSec: nextSimTime,
+          truckId: item.truck.id,
+          truckName: item.truck.name,
+          chosen: chosenAlt,
+          additionalStops: item.additionalStops.map((s) => ({
+            siteName: s.siteName,
+            item: s.item,
+            quantity: s.quantity,
+            etaMinutes: s.etaMinutes,
+          })),
+          alternatives: rejected,
+          confidence,
+          autonomous: true,
+          whyText,
+        });
+
+        pushFeed(
+          'dispatcher',
+          'Dispatcher',
+          `Dispatched ${item.truck.name} (cost ${chosenAlt.cost.toFixed(1)}, confidence ${confidence.total.toFixed(2)}) -> auto-approved.`
+        );
+      } else {
+        // Hold ONLY this truck and enqueue Commander popup (20 s real-time timeout)
+        item.truck.status = 'holding';
+        item.truck.resumeStatus = 'en_route_supplier';
+
+        const rerouteAlt =
+          unclaimedAlternatives.find((a) => a.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes) ??
+          null;
+        const reason = item.primaryCandidate.crossesHighRiskZone
+          ? 'Route crosses high-risk hazard zone'
+          : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
+
+        const advisoryText = item.primaryCandidate.crossesHighRiskZone
+          ? geminiCache?.advisories.high_risk ??
+            `Route intersects or nears active flood/rain hazard. Approve only if urgent or Reject to hold truck.`
+          : geminiCache?.advisories.low_confidence ??
+            `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`;
+
+        commanderQueue.push({
+          id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,
+          createdAtSimSec: nextSimTime,
+          remainingWallSec: 20,
+          truckId: item.truck.id,
+          truckName: item.truck.name,
+          reason,
+          mode: 'dispatch',
+          confidence,
+          primaryOption: chosenAlt,
+          rerouteOption: rerouteAlt,
+          primaryGeometry: item.primaryCandidate.toSiteRoute.option.geometry,
+          primaryDurationSec: item.primaryCandidate.toSiteRoute.option.durationSec,
+          primaryVariantIndex: item.primaryCandidate.toSiteRoute.variantIndex,
+          toSupplierGeometry: toSupRoute.option.geometry,
+          toSupplierDurationSec: toSupRoute.option.durationSec,
+          toSupplierVariantIndex: toSupRoute.variantIndex,
+          additionalStops: item.additionalStops,
+          safestAction: item.primaryCandidate.crossesHighRiskZone
+            ? rerouteAlt
+              ? 'reroute'
+              : 'reject'
+            : 'approve',
+          advisoryText,
+        });
+
+        pushFeed(
+          'dispatcher',
+          'Dispatcher',
+          `Held ${item.truck.name} for Human Commander (${reason}, 20 s timer).`
+        );
+      }
     }
   }
 
@@ -781,8 +1532,10 @@ export function stepSimulation(
     trucks,
     orders,
     triggeredRequestIds,
+    commanderQueue,
+    weatherReadings,
     decisions: [...newDecisions.reverse(), ...prevState.decisions].slice(0, 40),
-    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 80),
+    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
     lastUpdateSimSec: nextSimTime,
     autonomousDispatches,
     totalDispatches,

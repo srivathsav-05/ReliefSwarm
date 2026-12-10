@@ -1,19 +1,27 @@
 import L from 'leaflet';
-import { useMemo } from 'react';
+import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import {
   CircleMarker,
   MapContainer,
   Marker,
+  Polygon,
   Polyline,
   Popup,
   TileLayer,
+  useMapEvents,
 } from 'react-leaflet';
+import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { VIJAYAWADA_CENTER } from '../data/vijayawada';
+import { clampFloodPolygon } from '../engine/floodReroute';
 import type {
+  ActiveFlood,
+  LngLat,
   RegionalSupplier,
   ReliefSite,
   SiteTier,
   Truck,
+  WeatherHazardReading,
 } from '../types/domain';
 import { SUPPLY_ITEMS } from '../types/domain';
 
@@ -21,6 +29,15 @@ interface MapViewProps {
   suppliers: RegionalSupplier[];
   sites: ReliefSite[];
   trucks: Truck[];
+  activeFloods: ActiveFlood[];
+  weatherReadings: WeatherHazardReading[];
+  weatherSourceLabel: string;
+  onlineMode: boolean;
+  injectFloodOpen: boolean;
+  onCloseInjectFlood: () => void;
+  onInjectSavedFlood: (shapeId: string) => void;
+  onInjectDrawnFlood: (polygon: LngLat[]) => void;
+  onClearFloods: () => void;
 }
 
 const TIER_COLORS: Record<SiteTier, string> = {
@@ -34,13 +51,15 @@ function createTruckIcon(truck: Truck): L.DivIcon {
   const num = truck.name.replace('Truck ', 'T');
   const active = truck.status !== 'idle';
   const bg =
-    truck.status === 'en_route_site'
-      ? '#22D3EE'
-      : truck.status === 'en_route_supplier'
-        ? '#F59E0B'
-        : truck.status === 'loading'
-          ? '#10B981'
-          : '#374151';
+    truck.status === 'holding'
+      ? '#FB7185'
+      : truck.status === 'en_route_site'
+        ? '#22D3EE'
+        : truck.status === 'en_route_supplier'
+          ? '#F59E0B'
+          : truck.status === 'loading'
+            ? '#10B981'
+            : '#374151';
   const textColor = active ? '#0B0F17' : '#F3F4F6';
 
   return L.divIcon({
@@ -60,8 +79,53 @@ function createSupplierIcon(): L.DivIcon {
   });
 }
 
-export function MapView({ suppliers, sites, trucks }: MapViewProps) {
+function DrawClickHandler({
+  enabled,
+  onAddPoint,
+}: {
+  enabled: boolean;
+  onAddPoint: (pt: LngLat) => void;
+}) {
+  useMapEvents({
+    click(e) {
+      if (!enabled) return;
+      onAddPoint([e.latlng.lng, e.latlng.lat]);
+    },
+  });
+  return null;
+}
+
+export function MapView({
+  suppliers,
+  sites,
+  trucks,
+  activeFloods,
+  weatherReadings,
+  weatherSourceLabel,
+  onlineMode,
+  injectFloodOpen,
+  onCloseInjectFlood,
+  onInjectSavedFlood,
+  onInjectDrawnFlood,
+  onClearFloods,
+}: MapViewProps) {
   const supplierIcon = useMemo(() => createSupplierIcon(), []);
+  const [previewShapeId, setPreviewShapeId] = useState<string>(SAVED_FLOOD_SHAPES[0].id);
+  const [drawMode, setDrawMode] = useState(false);
+  const [drawnVertices, setDrawnVertices] = useState<LngLat[]>([]);
+
+  const previewShape = useMemo(
+    () => SAVED_FLOOD_SHAPES.find((s) => s.id === previewShapeId) ?? SAVED_FLOOD_SHAPES[0],
+    [previewShapeId]
+  );
+
+  const handleApplyDrawn = () => {
+    if (drawnVertices.length < 3) return;
+    const { polygon } = clampFloodPolygon(drawnVertices);
+    onInjectDrawnFlood(polygon);
+    setDrawnVertices([]);
+    setDrawMode(false);
+  };
 
   return (
     <div className="relative w-full h-full bg-surface">
@@ -76,6 +140,97 @@ export function MapView({ suppliers, sites, trucks }: MapViewProps) {
           url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
         />
 
+        <DrawClickHandler
+          enabled={injectFloodOpen && onlineMode && drawMode}
+          onAddPoint={(pt) => setDrawnVertices((prev) => [...prev, pt])}
+        />
+
+        {/* Weather sample points */}
+        {weatherReadings.map((wx) => {
+          const color =
+            wx.precipitationMm > 10
+              ? '#EF4444'
+              : wx.precipitationMm >= 2
+                ? '#F59E0B'
+                : '#3B82F6';
+          return (
+            <CircleMarker
+              key={wx.pointId}
+              center={[wx.lat, wx.lng]}
+              radius={14}
+              pathOptions={{
+                color,
+                fillColor: color,
+                fillOpacity: wx.precipitationMm > 2 ? 0.22 : 0.1,
+                weight: 1,
+                dashArray: '3 3',
+              }}
+            >
+              <Popup>
+                <div className="min-w-[190px] space-y-1 text-xs">
+                  <div className="font-semibold text-on-surface">{wx.pointName}</div>
+                  <div className="font-mono text-primary">
+                    {wx.precipitationMm.toFixed(1)} mm/h (risk {wx.risk.toFixed(2)})
+                  </div>
+                  <div className="text-[11px] text-on-surface-muted">{weatherSourceLabel}</div>
+                </div>
+              </Popup>
+            </CircleMarker>
+          );
+        })}
+
+        {/* Active Flood Polygons */}
+        {activeFloods.map((flood) => (
+          <Polygon
+            key={flood.id}
+            positions={flood.polygon.map((pt) => [pt[1], pt[0]])}
+            pathOptions={{
+              color: '#EF4444',
+              fillColor: '#EF4444',
+              fillOpacity: 0.28,
+              weight: 2,
+            }}
+          >
+            <Popup>
+              <div className="text-xs space-y-1">
+                <div className="font-semibold text-danger">Active Flood Zone</div>
+                <div className="text-on-surface">{flood.name}</div>
+                <div className="font-mono text-[11px] text-on-surface-muted">
+                  Source: {flood.source === 'saved' ? 'Saved polygon' : 'Drawn polygon'}
+                </div>
+              </div>
+            </Popup>
+          </Polygon>
+        ))}
+
+        {/* Preview outline of selected saved flood shape while Inject Flood drawer is open */}
+        {injectFloodOpen && !drawMode && previewShape && (
+          <Polygon
+            positions={previewShape.polygon.map((pt) => [pt[1], pt[0]])}
+            pathOptions={{
+              color: '#F59E0B',
+              fillColor: '#F59E0B',
+              fillOpacity: 0.14,
+              weight: 2,
+              dashArray: '5 5',
+            }}
+          />
+        )}
+
+        {/* In-progress drawn flood polygon preview (Online mode) */}
+        {injectFloodOpen && onlineMode && drawMode && drawnVertices.length >= 2 && (
+          <Polygon
+            positions={drawnVertices.map((pt) => [pt[1], pt[0]])}
+            pathOptions={{
+              color: '#FB7185',
+              fillColor: '#FB7185',
+              fillOpacity: 0.18,
+              weight: 2,
+              dashArray: '4 4',
+            }}
+          />
+        )}
+
         {/* Active truck route polylines */}
         {trucks.map((truck) => {
           if (!truck.activeLeg || truck.activeLeg.geometry.length < 2) return null;
@@ -84,12 +239,18 @@ export function MapView({ suppliers, sites, trucks }: MapViewProps) {
             pt[0],
           ]);
           const isToSite = truck.activeLeg.kind === 'to_site';
+          const color =
+            truck.status === 'holding'
+              ? '#FB7185'
+              : isToSite
+                ? '#22D3EE'
+                : '#F59E0B';
           return (
             <Polyline
               key={`route_${truck.id}`}
               positions={positions}
               pathOptions={{
-                color: isToSite ? '#22D3EE' : '#F59E0B',
+                color,
                 weight: isToSite ? 3.5 : 2.5,
                 opacity: 0.85,
                 dashArray: isToSite ? undefined : '6 6',
@@ -213,8 +374,138 @@ export function MapView({ suppliers, sites, trucks }: MapViewProps) {
         ))}
       </MapContainer>
 
+      {/* Inject Flood compact picker overlay */}
+      {injectFloodOpen && (
+        <div className="absolute top-3 right-3 z-[450] w-[310px] bg-surface-panel/95 border border-outline-strong rounded p-grid-2 shadow-xl space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-title text-title-sm text-on-surface">Inject Flood Zone</span>
+            <button
+              type="button"
+              onClick={onCloseInjectFlood}
+              className="text-on-surface-muted hover:text-on-surface"
+              aria-label="Close flood panel"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!onlineMode && (
+            <div className="font-mono text-[11px] px-2 py-1 rounded-sm bg-surface border border-outline text-warning">
+              Offline: saved flood shapes only
+            </div>
+          )}
+
+          {onlineMode && (
+            <div className="flex gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawMode(false);
+                  setDrawnVertices([]);
+                }}
+                className={`flex-1 py-1 rounded-sm font-label text-label-sm border ${
+                  !drawMode
+                    ? 'bg-primary-container border-primary text-on-primary-container'
+                    : 'bg-surface border-outline text-on-surface-muted'
+                }`}
+              >
+                Saved Shapes
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawMode(true)}
+                className={`flex-1 inline-flex items-center justify-center gap-1 py-1 rounded-sm font-label text-label-sm border ${
+                  drawMode
+                    ? 'bg-primary-container border-primary text-on-primary-container'
+                    : 'bg-surface border-outline text-on-surface-muted'
+                }`}
+              >
+                <Pencil className="w-3 h-3" />
+                <span>Draw Polygon</span>
+              </button>
+            </div>
+          )}
+
+          {!drawMode ? (
+            <div className="space-y-1.5">
+              <div className="space-y-1 max-h-[190px] overflow-y-auto">
+                {SAVED_FLOOD_SHAPES.map((shape) => (
+                  <label
+                    key={shape.id}
+                    className={`flex items-start gap-2 p-1.5 rounded-sm border cursor-pointer text-xs ${
+                      previewShapeId === shape.id
+                        ? 'bg-surface-elevated border-primary'
+                        : 'bg-surface border-outline hover:border-outline-strong'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="flood-shape"
+                      checked={previewShapeId === shape.id}
+                      onChange={() => setPreviewShapeId(shape.id)}
+                      className="mt-0.5 text-primary bg-surface border-outline-strong"
+                    />
+                    <div className="min-w-0">
+                      <div className="font-medium text-on-surface truncate">{shape.name}</div>
+                      <div className="text-[11px] text-on-surface-muted">{shape.description}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onInjectSavedFlood(previewShapeId)}
+                  className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md hover:opacity-90"
+                >
+                  Apply Flood
+                </button>
+                {activeFloods.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearFloods}
+                    className="h-8 px-2 rounded bg-surface border border-outline text-on-surface-muted hover:text-on-surface inline-flex items-center gap-1 font-label text-label-sm"
+                    title="Clear active floods"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2 text-xs">
+              <p className="text-on-surface-muted">
+                Click 3 or more points on the map to draw a flood polygon (radius clamped to 1.6 km for ORS).
+              </p>
+              <div className="font-mono text-mono-sm text-primary">
+                Vertices selected: {drawnVertices.length}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={drawnVertices.length < 3}
+                  onClick={handleApplyDrawn}
+                  className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md disabled:opacity-45 inline-flex items-center justify-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Inject Drawn Flood</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawnVertices([])}
+                  className="h-8 px-2 rounded bg-surface border border-outline text-on-surface-muted"
+                >
+                  Reset pts
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Bottom-left Map Legend (spells out Water, Medkits, Food, Blankets) */}
-      <div className="absolute bottom-3 left-3 z-[400] bg-surface-panel/95 border border-outline rounded p-grid-1 max-w-[270px] shadow-lg">
+      <div className="absolute bottom-3 left-3 z-[400] bg-surface-panel/95 border border-outline rounded p-grid-1 max-w-[285px] shadow-lg">
         <div className="font-label text-section-label uppercase text-on-surface-muted mb-1">
           Map Legend
         </div>
@@ -242,6 +533,14 @@ export function MapView({ suppliers, sites, trucks }: MapViewProps) {
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-on-surface-muted inline-block" />
             <span>Depot</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-2.5 rounded-sm bg-danger/40 border border-danger inline-block" />
+            <span>Flood Zone</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full border border-agent-weather bg-agent-weather/20 inline-block" />
+            <span>Rain Sensor</span>
           </div>
         </div>
         <div className="mt-1.5 pt-1 border-t border-outline text-[11px] text-on-surface-muted">
