@@ -71,5 +71,11 @@
 - **Photo-to-Reroute**: `/api/gemini` (`task: "photo_hazard"`) analyzes uploaded road photos via Gemini Vision (or offline fallback) and triggers flood polygon rerouting.
 - **Record Voice (`MediaRecorder` -> `/api/gemini` `task: "voice_intake"`)**: Captures voice requests in Telugu, Hindi, or English, transcribes/extracts `{ site, item, people, urgent }`, and computes exact unit quantities deterministically.
 
-## Phase 7: Submission Polish
+## Phase 7: Submission Polish & Code Quality Pass
 - Added `DEMO_SCRIPT.md` (3-minute judge walkthrough), `TEST_RESULTS.md`, and `README.md`.
+- **Golden Regression Snapshots (`src/engine/__tests__/golden.test.ts`)**: Locked 2-hour scripted Vijayawada orders/dispatches/replans and all 30-run headless benchmark summaries before refactoring; zero snapshot changes across all refactor steps.
+- **Modular Refactor**:
+  - `src/engine/simulator.ts`: `1,838` lines -> `6` lines barrel + 11 modules in `src/engine/sim/` (largest file `364` lines, `stepSimulation` `117` lines).
+  - `src/components/RightPanel.tsx`: `1,089` lines -> `158` lines composition + 14 components in `src/components/panel/`.
+  - `src/App.tsx`: `706` lines -> `569` lines + 3 hooks in `src/hooks/`.
+- **Lint & Format**: ESLint (`typescript-eslint`, `react-hooks`, `jsx-a11y`) + Prettier pass with 0 errors and 0 warnings (`npm run lint`, `npm run format:check`).

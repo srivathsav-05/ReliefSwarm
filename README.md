@@ -57,9 +57,11 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 76 tests across 8 files: engine, Nellore replay, multimodal, API security, accessibility
+npm test             # 78 tests across 9 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
+npm run lint
+npm run format:check
 npm run build
 ```
 
@@ -103,8 +105,9 @@ api/                 Vercel functions (ORS and Gemini proxies)
 lib/proxy/           Request validation, rate limiting, shared handler
 scripts/prefetch.ts       Builds offline snapshots of Vijayawada routes, rainfall and AI responses
 scripts/buildScenario.ts  Builds offline Nellore replay scenario (Census 2011 + Open-Meteo + GloFAS + OSM)
-src/engine/               Simulator, agents, cost model, Hungarian matcher, routing, weather, liveHazards, benchmark
-src/components/           Top bar, map, operations panel (with Data tab, Photo & Voice), Event Picker, Commander dock
+src/engine/               Simulator (`sim/` modules + `simulator.ts` barrel), agents, cost model, Hungarian matcher, routing, weather, liveHazards, benchmark
+src/components/           Top bar, map, operations panel (`panel/` subcomponents + `RightPanel.tsx`), Event Picker, Commander dock
+src/hooks/                Custom React hooks (`useAutoPlay`, `useBenchmarkWorker`, `useLiveHazards`)
 src/workers/              Benchmark Web Worker (keeps the UI responsive)
 src/config/               Weights and demand/exposure planning assumptions
 src/data/                 Vijayawada scenario, Census 2011 Nellore mandals, flood shapes, demo flood
