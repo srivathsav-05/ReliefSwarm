@@ -3,8 +3,10 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as turf from '@turf/turf';
+import { computeDemandQuantity } from '../src/config/demand.ts';
 import { SAVED_FLOOD_SHAPES } from '../src/data/floodShapes.ts';
 import { INITIAL_SITES, INITIAL_SUPPLIERS, INITIAL_TRUCKS } from '../src/data/vijayawada.ts';
+import { validateGeminiIntakePayload, validateWhySentence } from '../src/engine/geminiClient.ts';
 import type {
   GeminiCacheSnapshot,
   LngLat,
@@ -364,6 +366,13 @@ async function callGeminiFlash(prompt: string): Promise<string | null> {
 }
 
 async function prefetchGeminiCache(): Promise<void> {
+  const samplePeople = 300;
+  const sampleUrgent = true;
+  const sampleQty = computeDemandQuantity('Water', samplePeople, sampleUrgent);
+
+  const gghWhyFallback =
+    'GGH Vijayawada (Hospital, priority 0.60, ETA 16.5 min) outranked Benz Circle Staging Depot (Depot, priority 0.04, ETA 4.5 min).';
+
   const cache: GeminiCacheSnapshot = {
     generatedAt: new Date().toISOString(),
     model: 'gemini-2.5-flash',
@@ -372,43 +381,44 @@ async function prefetchGeminiCache(): Promise<void> {
         siteId: 'site_singhnagar',
         siteName: 'Ajit Singh Nagar Relief Camp',
         item: 'Water',
-        quantity: 120,
-        urgent: true,
-        note: '300 people urgent water request',
+        peopleCount: samplePeople,
+        quantity: sampleQty,
+        urgent: sampleUrgent,
+        note: 'Singh Nagar shelter, 300 people, urgent water',
         source: 'cache',
       },
     },
     decisionWhys: {
-      'site_ggh:Medkits':
-        'GGH Vijayawada (Hospital, 1,200 pts) outranked closer Benz Circle Staging Depot because critical hospital medkit demand carries full tier priority under scarcity.',
+      'site_ggh:Medkits': gghWhyFallback,
       'site_siddhartha:Medkits':
-        'Siddhartha Medical Relief Ward received immediate medkit allocation due to hospital tier priority and vulnerable patient load.',
+        'Siddhartha Medical Relief Ward (Hospital, priority 0.60) received priority medkit allocation.',
     },
     advisories: {
       low_confidence:
-        'Multiple sites have similar cost scores or partial stock coverage. Review hazard clearance and ETA before releasing this truck.',
+        'Multiple sites have similar scores or partial trip coverage. Review hazard clearance and ETA before releasing this truck.',
       high_risk:
-        'Proposed path intersects or passes within 300 m of an active flood or heavy-rain zone. Prefer the detour route if available.',
+        'Route passes within 300 m of an active flood or heavy-rain zone. Prefer the detour route if available.',
     },
   };
 
   if (GEMINI_KEY) {
-    console.log('[prefetch] Caching Gemini Flash demo outputs...');
+    console.log('[prefetch] Caching Gemini Flash demo outputs with strict validation...');
     try {
       const parsedText = await callGeminiFlash(
-        'Parse this flood relief message into strict JSON with keys siteName, item (one of Water, Medkits, Food, Blankets), quantity (integer units for 300 people), urgent (boolean): "Singh Nagar shelter, 300 people, urgent water". Return JSON only.'
+        'Extract ONLY JSON {"site": string, "item": "Water"|"Medkits"|"Food"|"Blankets", "people": integer, "urgent": boolean} from: "Singh Nagar shelter, 300 people, urgent water". Do not compute or include quantity.'
       );
       if (parsedText) {
         const match = parsedText.match(/\{[\s\S]*\}/);
         if (match) {
-          const obj = JSON.parse(match[0]) as { item?: string; quantity?: number; urgent?: boolean };
-          if (obj.item === 'Water' || obj.item === 'Medkits' || obj.item === 'Food' || obj.item === 'Blankets') {
+          const validated = validateGeminiIntakePayload(JSON.parse(match[0]), INITIAL_SITES);
+          if (validated) {
             cache.parsedOrders['singh nagar shelter, 300 people, urgent water'] = {
-              siteId: 'site_singhnagar',
-              siteName: 'Ajit Singh Nagar Relief Camp',
-              item: obj.item,
-              quantity: Math.min(200, Math.max(40, Math.round(obj.quantity ?? 120))),
-              urgent: Boolean(obj.urgent ?? true),
+              siteId: validated.site.id,
+              siteName: validated.site.name,
+              item: validated.item,
+              peopleCount: validated.people,
+              quantity: computeDemandQuantity(validated.item, validated.people, validated.urgent),
+              urgent: validated.urgent,
               note: 'Parsed via Gemini Flash (cached)',
               source: 'cache',
             };
@@ -416,17 +426,20 @@ async function prefetchGeminiCache(): Promise<void> {
         }
       }
 
+      const inputNums = [85, 16.5, 0.6, -19.5, 35, 4.5, 0.04, 2.1];
       const whyText = await callGeminiFlash(
-        'Write one concise plain-English sentence (no em dashes, no markdown, no invented road names) explaining why a flood-relief dispatcher chose GGH Vijayawada (Hospital, 85 Medkits, siteValue 0.60, cost -22.5) over closer Benz Circle Staging Depot (Depot, 35 Medkits, siteValue 0.04, cost +3.2).'
+        'Write one concise plain-English sentence explaining why the dispatcher selected GGH Vijayawada (Hospital, ETA 16.5 min, priority 0.60, 85 Medkits) over Benz Circle Staging Depot (Depot, ETA 4.5 min, priority 0.04, 35 Medkits). Use ONLY these numbers and the words "ETA" and "priority". Never use the word "cost". No em dashes.'
       );
-      if (whyText) {
-        cache.decisionWhys['site_ggh:Medkits'] = whyText.replace(/\u2014/g, '-');
+      if (whyText && validateWhySentence(whyText, inputNums)) {
+        cache.decisionWhys['site_ggh:Medkits'] = whyText.trim();
+      } else {
+        console.log('[prefetch] Gemini why output failed strict number/word check; using verified template.');
       }
     } catch (err) {
       console.warn('[prefetch] Gemini cache call warning:', err instanceof Error ? err.message : String(err));
     }
   } else {
-    console.log('[prefetch] GEMINI_API_KEY not set; writing template Gemini cache.');
+    console.log('[prefetch] GEMINI_API_KEY not set; writing deterministic Gemini cache.');
   }
 
   await mkdir(path.dirname(GEMINI_OUTPUT_PATH), { recursive: true });
@@ -437,21 +450,33 @@ async function prefetchGeminiCache(): Promise<void> {
 async function main() {
   const filterIdx = process.argv.indexOf('--filter');
   const filterSubstr = filterIdx >= 0 ? (process.argv[filterIdx + 1] ?? '').trim() : '';
+  const shapeIdx = process.argv.indexOf('--shape');
+  const shapeOnlyId = shapeIdx >= 0 ? (process.argv[shapeIdx + 1] ?? '').trim() : '';
+  const geminiOnly = process.argv.includes('--gemini-only');
+
+  if (geminiOnly) {
+    await prefetchGeminiCache();
+    return;
+  }
 
   const allJobs = buildPairJobs();
-  const jobs = filterSubstr ? allJobs.filter((j) => j.key.includes(filterSubstr)) : allJobs;
+  const jobs = shapeOnlyId
+    ? []
+    : filterSubstr
+      ? allJobs.filter((j) => j.key.includes(filterSubstr))
+      : allJobs;
   const waypoints = buildWaypointLookup();
   const provider: 'ors' | 'osrm' = ORS_KEY ? 'ors' : 'osrm';
   const delayMs = provider === 'ors' ? ORS_DELAY_MS : OSRM_DELAY_MS;
   const counter = { count: 0 };
 
   const existing: RouteSnapshot | null =
-    filterSubstr && existsSync(ROUTES_OUTPUT_PATH)
+    (filterSubstr || shapeOnlyId) && existsSync(ROUTES_OUTPUT_PATH)
       ? (JSON.parse(readFileSync(ROUTES_OUTPUT_PATH, 'utf8')) as RouteSnapshot)
       : null;
 
   console.log(
-    `[prefetch] Provider: ${provider.toUpperCase()} (${jobs.length} base pairs${filterSubstr ? `, filter="${filterSubstr}"` : ''}).`
+    `[prefetch] Provider: ${provider.toUpperCase()} (${jobs.length} base pairs${filterSubstr ? `, filter="${filterSubstr}"` : ''}${shapeOnlyId ? `, shape="${shapeOnlyId}"` : ''}).`
   );
   if (provider === 'osrm') {
     console.log(
@@ -488,12 +513,18 @@ async function main() {
   const floodVariants: Record<string, Record<string, RouteOption | 'blocked'>> =
     existing?.floodVariants ? { ...existing.floodVariants } : {};
 
+  const shapesToProcess = shapeOnlyId
+    ? SAVED_FLOOD_SHAPES.filter((s) => s.id === shapeOnlyId)
+    : SAVED_FLOOD_SHAPES;
+
   if (provider === 'ors') {
-    for (const shape of SAVED_FLOOD_SHAPES) {
-      floodVariants[shape.id] = floodVariants[shape.id] ? { ...floodVariants[shape.id] } : {};
+    for (const shape of shapesToProcess) {
+      floodVariants[shape.id] =
+        filterSubstr && floodVariants[shape.id] ? { ...floodVariants[shape.id] } : {};
       const intersectingKeys: string[] = [];
 
-      for (const job of jobs) {
+      const jobsForFlood = shapeOnlyId ? allJobs : jobs;
+      for (const job of jobsForFlood) {
         const options = pairs[job.key] ?? [];
         const anyIntersects = options.some((opt) =>
           routeIntersectsPolygon(opt.geometry, shape.polygon)
@@ -531,10 +562,11 @@ async function main() {
     }
   }
 
+  const cumulativeRequests = (existing?.requestCount ?? 0) + counter.count;
   const snapshot: RouteSnapshot = {
     generatedAt: new Date().toISOString(),
     provider,
-    requestCount: counter.count,
+    requestCount: cumulativeRequests,
     pairs,
     ...(provider === 'ors' ? { floodVariants } : {}),
   };
@@ -543,9 +575,11 @@ async function main() {
   await writeFile(ROUTES_OUTPUT_PATH, JSON.stringify(snapshot), 'utf8');
 
   console.log(`[prefetch] Wrote ${ROUTES_OUTPUT_PATH}`);
-  console.log(`[prefetch] Total routing API requests: ${counter.count} (limit < 1,500)`);
+  console.log(
+    `[prefetch] Run requests: ${counter.count} | Cumulative snapshot requests: ${cumulativeRequests} (limit < 1,500)`
+  );
 
-  if (!filterSubstr) {
+  if (!filterSubstr && !shapeOnlyId) {
     await prefetchWeather2024();
     await prefetchGeminiCache();
   }

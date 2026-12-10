@@ -1,23 +1,24 @@
 {
-  "generatedAt": "2026-12-10T07:27:42.064Z",
+  "generatedAt": "2026-12-10T07:43:44.807Z",
   "model": "gemini-2.5-flash",
   "parsedOrders": {
     "singh nagar shelter, 300 people, urgent water": {
       "siteId": "site_singhnagar",
       "siteName": "Ajit Singh Nagar Relief Camp",
       "item": "Water",
-      "quantity": 200,
+      "peopleCount": 300,
+      "quantity": 1350,
       "urgent": true,
       "note": "Parsed via Gemini Flash (cached)",
       "source": "cache"
     }
   },
   "decisionWhys": {
-    "site_ggh:Medkits": "The dispatcher chose GGH Vijayawada because it offered significantly more medkits and a much higher site value, which easily outweighed its higher delivery cost compared to the closer depot.",
-    "site_siddhartha:Medkits": "Siddhartha Medical Relief Ward received immediate medkit allocation due to hospital tier priority and vulnerable patient load."
+    "site_ggh:Medkits": "The dispatcher selected GGH Vijayawada because its higher priority of 0.60 outweighed its longer ETA of 16.5 min compared to Benz Circle Staging Depot, which had a priority of 0.04 and an ETA of 4.5 min.",
+    "site_siddhartha:Medkits": "Siddhartha Medical Relief Ward (Hospital, priority 0.60) received priority medkit allocation."
   },
   "advisories": {
-    "low_confidence": "Multiple sites have similar cost scores or partial stock coverage. Review hazard clearance and ETA before releasing this truck.",
-    "high_risk": "Proposed path intersects or passes within 300 m of an active flood or heavy-rain zone. Prefer the detour route if available."
+    "low_confidence": "Multiple sites have similar scores or partial trip coverage. Review hazard clearance and ETA before releasing this truck.",
+    "high_risk": "Route passes within 300 m of an active flood or heavy-rain zone. Prefer the detour route if available."
   }
 }

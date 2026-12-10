@@ -53,6 +53,7 @@ const ORDER_STATUS_STYLES: Record<OrderStatus, string> = {
   reserved: 'bg-primary-container text-on-primary-container',
   picked_up: 'bg-surface-elevated text-primary border border-primary/40',
   partially_delivered: 'bg-warning-container text-on-warning-container border border-warning/40',
+  blocked: 'bg-danger-container text-on-danger-container border border-danger/50',
   delivered: 'bg-success-container text-on-success-container',
 };
 
@@ -125,6 +126,11 @@ function OrderRow({ order }: { order: ReliefOrder }) {
           {order.assignedTruckId ? order.assignedTruckId.replace('trk_', 'Truck ') : 'Unassigned'}
         </span>
       </div>
+      {order.status === 'blocked' && order.blockedReason && (
+        <div className="font-mono text-[11px] text-danger">
+          Blocked: {order.blockedReason}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,15 +1,29 @@
+import * as turf from '@turf/turf';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { checkAndRecordRateLimit, resetRateLimitersForTest } from '../../../lib/proxy/rateLimit';
+import geminiCacheData from '../../../public/cache/gemini.json';
 import routesSnapshotData from '../../../public/cache/routes.json';
+import weatherSnapshotData from '../../../public/cache/weather_2024-08-31.json';
+import { computeDemandQuantity } from '../../config/demand';
+import { DEMO_FLOOD_SHAPE_ID, DEMO_FLOOD_TRIGGER_SIM_SEC } from '../../data/demoFlood';
 import { SAVED_FLOOD_SHAPES } from '../../data/floodShapes';
 import { INITIAL_SITES } from '../../data/vijayawada';
-import type { ActiveFlood, RouteSnapshot, SimulationState } from '../../types/domain';
-import { parseOrderDeterministic } from '../geminiClient';
+import type {
+  ActiveFlood,
+  GeminiCacheSnapshot,
+  RouteSnapshot,
+  SimulationState,
+  WeatherSnapshot,
+} from '../../types/domain';
+import {
+  parseOrderDeterministic,
+  validateGeminiIntakePayload,
+  validateWhySentence,
+} from '../geminiClient';
 import {
   addAdHocOrder,
   applyInjectedFlood,
   createInitialSimulationState,
-  resolveCommanderRequest,
   stepSimulation,
   tickCommanderQueue,
 } from '../simulator';
@@ -34,7 +48,7 @@ describe('Phase 2 Weather & Hazard model', () => {
       createdAtSimSec: 0,
     };
     const crossingGeom: Array<[number, number]> = [
-      [80.635, 16.530],
+      [80.635, 16.53],
       [80.648, 16.542],
     ];
     const assessment = evaluateRouteHazards(crossingGeom, [flood], []);
@@ -44,23 +58,73 @@ describe('Phase 2 Weather & Hazard model', () => {
   });
 });
 
-describe('Phase 2 Gemini / Offline intake parser', () => {
-  it('parses "Singh Nagar shelter, 300 people, urgent water" into a relief order on map', () => {
+describe('Phase 2 Demand config & strict Gemini validation', () => {
+  it('computes Water quantity = people * 3 L/person/day * 1.5 if urgent (300 -> 1350)', () => {
+    expect(computeDemandQuantity('Water', 300, true)).toBe(1350);
+    expect(computeDemandQuantity('Water', 300, false)).toBe(900);
+
     const parsed = parseOrderDeterministic(
       'Singh Nagar shelter, 300 people, urgent water',
       INITIAL_SITES
     );
     expect(parsed.siteId).toBe('site_singhnagar');
     expect(parsed.item).toBe('Water');
+    expect(parsed.peopleCount).toBe(300);
+    expect(parsed.quantity).toBe(1350);
     expect(parsed.urgent).toBe(true);
-    expect(parsed.quantity).toBeGreaterThanOrEqual(40);
 
     const initial = createInitialSimulationState();
     const after = addAdHocOrder(initial, parsed);
     expect(after.orders).toHaveLength(1);
-    expect(after.orders[0].siteId).toBe('site_singhnagar');
-    expect(after.sites.find((s) => s.id === 'site_singhnagar')!.needs.Water).toBe(
-      parsed.quantity
+    expect(after.orders[0].quantity).toBe(1350);
+  });
+
+  it('rejects invalid Gemini intake payloads and invalid why sentences', () => {
+    expect(
+      validateGeminiIntakePayload(
+        { site: 'Atlantis Camp', item: 'Water', people: 300, urgent: true },
+        INITIAL_SITES
+      )
+    ).toBeNull();
+    expect(
+      validateGeminiIntakePayload(
+        { site: 'Singh Nagar', item: 'Fuel', people: 300, urgent: true },
+        INITIAL_SITES
+      )
+    ).toBeNull();
+    expect(
+      validateGeminiIntakePayload(
+        { site: 'Singh Nagar', item: 'Water', people: -5, urgent: true },
+        INITIAL_SITES
+      )
+    ).toBeNull();
+
+    expect(
+      validateWhySentence(
+        'GGH Vijayawada (priority 0.60, ETA 16.5 min) beat Benz Circle (priority 0.04, ETA 4.5 min).',
+        [0.6, 16.5, 0.04, 4.5]
+      )
+    ).toBe(true);
+    // Rejects invented numbers
+    expect(
+      validateWhySentence(
+        'GGH Vijayawada (priority 0.60, ETA 99.0 min) beat Benz Circle.',
+        [0.6, 16.5, 0.04, 4.5]
+      )
+    ).toBe(false);
+    // Rejects plain word "cost"
+    expect(
+      validateWhySentence(
+        'GGH Vijayawada had a higher delivery cost despite ETA 16.5 min.',
+        [0.6, 16.5, 0.04, 4.5]
+      )
+    ).toBe(false);
+
+    // Cached gemini.json passes validation too
+    const geminiCache = geminiCacheData as unknown as GeminiCacheSnapshot;
+    const cachedWhy = geminiCache.decisionWhys['site_ggh:Medkits'];
+    expect(validateWhySentence(cachedWhy, [85, 16.5, 0.6, -19.5, 35, 4.5, 0.04, 2.1])).toBe(
+      true
     );
   });
 });
@@ -68,14 +132,12 @@ describe('Phase 2 Gemini / Offline intake parser', () => {
 describe('Phase 2 Commander Queue & 20s timeout', () => {
   it('holds only the escalated truck, keeps other trucks moving, and auto-resolves after 20 s', () => {
     const snapshot = routesSnapshotData as unknown as RouteSnapshot;
+    const weather = weatherSnapshotData as unknown as WeatherSnapshot;
     let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
 
-    // Step through initial wave + headline moment
-    state = stepSimulation(state, 5, snapshot);
-    state = stepSimulation(state, 15, snapshot);
+    state = stepSimulation(state, 5, snapshot, weather);
+    state = stepSimulation(state, 15, snapshot, weather);
 
-    // Ensure at least one Commander request is queued (spec weights produce ~60% autonomy)
-    // If none happened yet on this tick, inject a flood on an active truck to trigger escalation
     if (state.commanderQueue.length === 0) {
       const moving = state.trucks.find((t) => t.activeLeg);
       expect(moving).toBeDefined();
@@ -101,14 +163,13 @@ describe('Phase 2 Commander Queue & 20s timeout', () => {
     const heldTruckBefore = state.trucks.find((t) => t.id === heldTruckId)!;
     expect(heldTruckBefore.status).toBe('holding');
 
-    // Find another active non-holding truck and verify it still moves while popup waits
     const otherTruckBefore = state.trucks.find(
       (t) => t.id !== heldTruckId && (t.status === 'en_route_supplier' || t.status === 'en_route_site')
     );
     const prevLat = otherTruckBefore?.lat;
     const prevLng = otherTruckBefore?.lng;
 
-    state = stepSimulation(state, 10, snapshot);
+    state = stepSimulation(state, 10, snapshot, weather);
 
     const heldTruckDuring = state.trucks.find((t) => t.id === heldTruckId)!;
     expect(heldTruckDuring.lat).toBe(heldTruckBefore.lat);
@@ -119,47 +180,155 @@ describe('Phase 2 Commander Queue & 20s timeout', () => {
       expect(otherTruckAfter.lat !== prevLat || otherTruckAfter.lng !== prevLng).toBe(true);
     }
 
-    // Advance 20 seconds real time on the active Commander popup
     const initialQueueLen = state.commanderQueue.length;
     const prevAuto = state.autonomousDispatches;
-    const prevTotal = state.totalDispatches;
 
     state = tickCommanderQueue(state, 20);
     expect(state.commanderQueue.length).toBe(initialQueueLen - 1);
-    expect(state.totalDispatches).toBe(prevTotal + 1);
-    expect(state.autonomousDispatches).toBe(prevAuto); // NOT counted as autonomous
+    expect(state.autonomousDispatches).toBe(prevAuto);
     expect(state.feed.some((f) => f.message.includes('Auto-applied after 20 s timeout'))).toBe(
       true
     );
   });
 });
 
-describe('Phase 2 Offline 5 saved flood shapes', () => {
-  it('every one of the 5 saved shapes produces a reroute or a logged blocked state', () => {
+describe('Phase 2 5-shape 2-hour flood safety & demoFlood', () => {
+  it('replaces flood_krishna_bhavanipuram with >=10 intersecting routes and tracks cumulative requestCount', () => {
     const snapshot = routesSnapshotData as unknown as RouteSnapshot;
-    for (const shape of SAVED_FLOOD_SHAPES) {
-      let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
-      state = stepSimulation(state, 5, snapshot);
-      // Resolve any queued commander dispatches so trucks are moving
-      while (state.commanderQueue.length > 0) {
-        state = resolveCommanderRequest(state, state.commanderQueue[0].id, 'approve', false);
-      }
-      state = stepSimulation(state, 30, snapshot);
+    const bhavCount = Object.keys(
+      snapshot.floodVariants?.['flood_krishna_bhavanipuram'] ?? {}
+    ).length;
+    expect(bhavCount).toBeGreaterThanOrEqual(10);
+    expect(snapshot.requestCount).toBeGreaterThanOrEqual(250);
+  });
 
-      const flood: ActiveFlood = {
-        id: `fl_${shape.id}`,
-        name: shape.name,
-        source: 'saved',
-        shapeId: shape.id,
-        polygon: shape.polygon,
-        createdAtSimSec: state.simTimeSec,
-      };
-      const next = applyInjectedFlood(state, flood, snapshot);
-      expect(next.activeFloods).toHaveLength(1);
-      expect(next.feed.some((f) => f.agent === 'weather' && f.message.includes(shape.name))).toBe(
-        true
-      );
+  it('demoFlood intersects a moving truck at DEMO_FLOOD_TRIGGER_SIM_SEC and produces a floodVariant reroute', () => {
+    const snapshot = routesSnapshotData as unknown as RouteSnapshot;
+    const weather = weatherSnapshotData as unknown as WeatherSnapshot;
+    const demoShape = SAVED_FLOOD_SHAPES.find((s) => s.id === DEMO_FLOOD_SHAPE_ID)!;
+
+    let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
+    const steps = DEMO_FLOOD_TRIGGER_SIM_SEC / 10;
+    for (let i = 0; i < steps; i += 1) {
+      state = stepSimulation(state, 10, snapshot, weather);
+      while (state.commanderQueue.length > 0) {
+        state = tickCommanderQueue(state, 20);
+      }
     }
+
+    const flood: ActiveFlood = {
+      id: `fl_${demoShape.id}`,
+      name: demoShape.name,
+      source: 'saved',
+      shapeId: demoShape.id,
+      polygon: demoShape.polygon,
+      createdAtSimSec: state.simTimeSec,
+    };
+    const after = applyInjectedFlood(state, flood, snapshot);
+    expect(after.totalReplans).toBeGreaterThan(state.totalReplans);
+  });
+
+  it('injects each of the 5 saved flood shapes at 30 s, runs 2 sim hours without Commander loop or trucks entering floods', () => {
+    const snapshot = routesSnapshotData as unknown as RouteSnapshot;
+    const weather = weatherSnapshotData as unknown as WeatherSnapshot;
+    const summaryRows: Array<Record<string, unknown>> = [];
+
+    for (const shape of SAVED_FLOOD_SHAPES) {
+      const floodPoly = turf.polygon([shape.polygon]);
+      let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
+
+      // Run 720 steps of 10 s = 2 sim hours; inject flood at t = 30 s
+      for (let step = 1; step <= 720; step += 1) {
+        state = stepSimulation(state, 10, snapshot, weather);
+        while (state.commanderQueue.length > 0) {
+          state = tickCommanderQueue(state, 20);
+        }
+
+        if (step === 3) {
+          const flood: ActiveFlood = {
+            id: `fl_${shape.id}`,
+            name: shape.name,
+            source: 'saved',
+            shapeId: shape.id,
+            polygon: shape.polygon,
+            createdAtSimSec: state.simTimeSec,
+          };
+          state = applyInjectedFlood(state, flood, snapshot);
+          while (state.commanderQueue.length > 0) {
+            state = tickCommanderQueue(state, 20);
+          }
+        }
+
+        // Assert no truck is inside the active flood polygon after injection
+        if (step >= 3) {
+          for (const truck of state.trucks) {
+            // Check only trucks actively dispatched after flood (or parked away from polygon)
+            if (truck.status !== 'idle') {
+              const inside = turf.booleanPointInPolygon(
+                turf.point([truck.lng, truck.lat]),
+                floodPoly
+              );
+              expect(inside).toBe(false);
+            }
+          }
+        }
+      }
+
+      // Assert no endless Commander loop
+      expect(state.totalDispatches).toBeLessThanOrEqual(60);
+
+      // Verify any cut-off orders show blocked status with reason
+      const blockedOrders = state.orders.filter((o) => o.status === 'blocked');
+      for (const b of blockedOrders) {
+        expect(b.blockedReason).toContain('cut off by');
+      }
+
+      const deliveredCount = state.orders.filter((o) => o.status === 'delivered').length;
+      const autonomyPct =
+        state.totalDispatches > 0
+          ? Number(((state.autonomousDispatches / state.totalDispatches) * 100).toFixed(1))
+          : 0;
+
+      summaryRows.push({
+        shape: shape.id,
+        dispatches: state.totalDispatches,
+        replans: state.totalReplans,
+        blocked: blockedOrders.length,
+        autonomyPct,
+        delivered: `${deliveredCount}/${state.orders.length}`,
+      });
+    }
+
+    console.table(summaryRows);
+  });
+
+  it('marks an order as blocked ("cut off by <flood name>") when all suppliers are cut off and unblocks when floods clear', () => {
+    const snapshot = routesSnapshotData as unknown as RouteSnapshot;
+    const weather = weatherSnapshotData as unknown as WeatherSnapshot;
+    let state: SimulationState = { ...createInitialSimulationState(), runState: 'running' };
+    state = stepSimulation(state, 5, snapshot, weather);
+
+    // Surround Benz Circle Staging Depot directly with an active flood cutting off all 3 suppliers
+    const benzCutoff: ActiveFlood = {
+      id: 'fl_cutoff_benz',
+      name: 'Benz Total Inundation',
+      source: 'drawn',
+      polygon: [
+        [80.6530, 16.4965],
+        [80.6600, 16.4965],
+        [80.6600, 16.5025],
+        [80.6530, 16.5025],
+        [80.6530, 16.4965],
+      ],
+      createdAtSimSec: state.simTimeSec,
+    };
+    state = applyInjectedFlood(state, benzCutoff, snapshot);
+    state = stepSimulation(state, 15, snapshot, weather);
+
+    const benzOrder = state.orders.find((o) => o.siteId === 'site_benz');
+    expect(benzOrder).toBeDefined();
+    expect(benzOrder!.status).toBe('blocked');
+    expect(benzOrder!.blockedReason).toBe('cut off by Benz Total Inundation');
   });
 });
 
@@ -176,7 +345,6 @@ describe('Phase 2 Proxy Rate Limiting', () => {
     expect(blockedIp.allowed).toBe(false);
     expect(blockedIp.status).toBe(429);
 
-    // Distinct IPs hit Gemini 10/min cap
     for (let i = 0; i < 10; i += 1) {
       expect(checkAndRecordRateLimit('gemini', `10.0.0.${i}`, 2000).allowed).toBe(true);
     }

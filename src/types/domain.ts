@@ -9,6 +9,7 @@ export type OrderStatus =
   | 'reserved'
   | 'picked_up'
   | 'partially_delivered'
+  | 'blocked'
   | 'delivered';
 
 export type TruckStatus =
@@ -110,6 +111,7 @@ export interface ReliefOrder {
   deliveredAtSimSec: number | null;
   assignedTruckId: string | null;
   assignedSupplierId: string | null;
+  blockedReason?: string;
 }
 
 export interface ScenarioRequest {
@@ -231,6 +233,7 @@ export interface GeminiParsedOrder {
   siteId: string;
   siteName: string;
   item: SupplyItem;
+  peopleCount: number;
   quantity: number;
   urgent: boolean;
   note: string;
@@ -294,6 +297,7 @@ export interface SimulationState {
   feed: AgentFeedEntry[];
   activeFloods: ActiveFlood[];
   commanderQueue: CommanderRequest[];
+  rejectedCooldowns: string[];
   weatherReadings: WeatherHazardReading[];
   weatherSourceLabel: string;
   lastUpdateSimSec: number;

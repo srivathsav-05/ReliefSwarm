@@ -135,9 +135,9 @@ export async function handleGeminiProxy(params: {
 
   const systemInstruction =
     task === 'parse_order'
-      ? 'Extract a Vijayawada flood relief order as strict JSON with keys: siteName (string), item ("Water"|"Medkits"|"Food"|"Blankets"), quantity (integer 20..200), urgent (boolean). Return JSON only.'
+      ? 'Extract ONLY { "site": string, "item": "Water"|"Medkits"|"Food"|"Blankets", "people": integer, "urgent": boolean }. Never output quantity or invent numbers. Return strict JSON only.'
       : task === 'decision_why'
-        ? 'Write one concise plain-English sentence explaining the dispatch decision using ONLY the numbers provided. Do not invent road names, do not use em dashes.'
+        ? 'Write one concise plain-English sentence explaining the dispatch using ONLY the numbers in Context JSON and the words "ETA" and "priority". Never use the word "cost" in prose. No em dashes.'
         : 'Write a 1-2 sentence operational advisory for the Human Commander popup using only the supplied metrics. No em dashes.';
 
   const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];

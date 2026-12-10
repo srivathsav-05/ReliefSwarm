@@ -1,3 +1,4 @@
+import { computeDemandQuantity } from '../config/demand';
 import type {
   DecisionAlternative,
   GeminiCacheSnapshot,
@@ -25,6 +26,24 @@ const SITE_KEYWORDS: Array<{ siteId: string; keywords: string[] }> = [
   { siteId: 'site_patamata', keywords: ['patamata'] },
 ];
 
+export function matchKnownSite(rawText: string, sites: ReliefSite[]): ReliefSite | null {
+  const lower = rawText.trim().toLowerCase();
+  if (!lower) return null;
+
+  for (const s of sites) {
+    if (s.name.toLowerCase() === lower || lower.includes(s.name.toLowerCase())) {
+      return s;
+    }
+  }
+  for (const entry of SITE_KEYWORDS) {
+    if (entry.keywords.some((kw) => lower.includes(kw))) {
+      const found = sites.find((s) => s.id === entry.siteId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 function detectItem(text: string): SupplyItem {
   const lower = text.toLowerCase();
   if (/\b(medkit|medkits|medical|medicine|trauma|first aid|doctor)\b/.test(lower)) {
@@ -45,46 +64,78 @@ export function parseOrderDeterministic(
   source: 'cache' | 'parser' = 'parser'
 ): GeminiParsedOrder {
   const lower = text.toLowerCase();
-  let matchedSite = sites[2] ?? sites[0]; // default shelter if unnamed
-
-  for (const entry of SITE_KEYWORDS) {
-    if (entry.keywords.some((kw) => lower.includes(kw))) {
-      const found = sites.find((s) => s.id === entry.siteId);
-      if (found) {
-        matchedSite = found;
-        break;
-      }
-    }
-  }
-
+  const matchedSite = matchKnownSite(lower, sites) ?? sites[2] ?? sites[0];
   const item = detectItem(lower);
   const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
 
-  // Extract people or explicit unit count
-  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)/);
-  const unitsMatch = lower.match(/(\d+)\s*(units|liters|litres|kits|packets|blankets|medkits|bottles)?/);
-  let quantity = 80;
-
-  if (peopleMatch) {
-    const count = parseInt(peopleMatch[1], 10);
-    // ~0.4 relief units per person, clamped to practical truck range 30..200
-    quantity = Math.min(200, Math.max(30, Math.round(count * 0.4)));
-  } else if (unitsMatch) {
-    const rawNum = parseInt(unitsMatch[1], 10);
-    if (Number.isFinite(rawNum) && rawNum > 0) {
-      quantity = Math.min(200, Math.max(20, rawNum));
-    }
-  }
+  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
+  const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
+  const quantity = computeDemandQuantity(item, peopleCount, urgent);
 
   return {
     siteId: matchedSite.id,
     siteName: matchedSite.name,
     item,
+    peopleCount,
     quantity,
     urgent,
     note: text.trim(),
     source,
   };
+}
+
+export function validateGeminiIntakePayload(
+  raw: unknown,
+  sites: ReliefSite[]
+): { site: ReliefSite; item: SupplyItem; people: number; urgent: boolean } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.site !== 'string') return null;
+  const site = matchKnownSite(obj.site, sites);
+  if (!site) return null;
+
+  if (
+    obj.item !== 'Water' &&
+    obj.item !== 'Medkits' &&
+    obj.item !== 'Food' &&
+    obj.item !== 'Blankets'
+  ) {
+    return null;
+  }
+
+  if (
+    typeof obj.people !== 'number' ||
+    !Number.isFinite(obj.people) ||
+    !Number.isInteger(obj.people) ||
+    obj.people < 1 ||
+    obj.people > 100_000
+  ) {
+    return null;
+  }
+
+  if (typeof obj.urgent !== 'boolean') return null;
+
+  return {
+    site,
+    item: obj.item,
+    people: obj.people,
+    urgent: obj.urgent,
+  };
+}
+
+export function validateWhySentence(sentence: string, allowedNumbers: number[]): boolean {
+  const trimmed = sentence.trim();
+  if (!trimmed || trimmed.includes('\u2014')) return false;
+  if (/\bcost\b/i.test(trimmed)) return false;
+
+  const matches = trimmed.match(/-?\d+(?:\.\d+)?/g) ?? [];
+  for (const token of matches) {
+    const val = Number(token);
+    if (!Number.isFinite(val)) return false;
+    const found = allowedNumbers.some((allowed) => Math.abs(allowed - val) <= 0.05);
+    if (!found) return false;
+  }
+  return true;
 }
 
 export async function parseReliefNeedInput(params: {
@@ -97,10 +148,26 @@ export async function parseReliefNeedInput(params: {
   const { text, sites, onlineMode, geminiCache, onRateLimit } = params;
   const key = normalizeKey(text);
 
-  if (!onlineMode) {
+  const fromCache = (): GeminiParsedOrder | null => {
     const cached = geminiCache?.parsedOrders[key];
-    if (cached) return { ...cached, source: 'cache' };
-    return parseOrderDeterministic(text, sites, 'parser');
+    if (!cached) return null;
+    const site = sites.find((s) => s.id === cached.siteId) ?? matchKnownSite(cached.siteName, sites);
+    if (!site) return null;
+    const peopleCount =
+      typeof cached.peopleCount === 'number' && cached.peopleCount > 0 ? cached.peopleCount : 100;
+    const quantity = computeDemandQuantity(cached.item, peopleCount, cached.urgent);
+    return {
+      ...cached,
+      siteId: site.id,
+      siteName: site.name,
+      peopleCount,
+      quantity,
+      source: 'cache',
+    };
+  };
+
+  if (!onlineMode) {
+    return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
   }
 
   try {
@@ -118,51 +185,39 @@ export async function parseReliefNeedInput(params: {
 
     if (res.status === 429) {
       onRateLimit();
-      const cached = geminiCache?.parsedOrders[key];
-      return cached ? { ...cached, source: 'cache' } : parseOrderDeterministic(text, sites, 'parser');
+      return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
     }
 
-    if (!res.ok) {
-      return parseOrderDeterministic(text, sites, 'parser');
-    }
-
-    const data = (await res.json()) as { text?: string };
-    const match = data.text?.match(/\{[\s\S]*\}/);
-    if (match) {
-      const parsed = JSON.parse(match[0]) as {
-        siteName?: string;
-        item?: string;
-        quantity?: number;
-        urgent?: boolean;
-      };
-      const base = parseOrderDeterministic(`${parsed.siteName ?? ''} ${text}`, sites, 'parser');
-      const validItem: SupplyItem =
-        parsed.item === 'Water' ||
-        parsed.item === 'Medkits' ||
-        parsed.item === 'Food' ||
-        parsed.item === 'Blankets'
-          ? parsed.item
-          : base.item;
-      const validQty =
-        typeof parsed.quantity === 'number' && Number.isFinite(parsed.quantity)
-          ? Math.min(200, Math.max(20, Math.round(parsed.quantity)))
-          : base.quantity;
-      return {
-        siteId: base.siteId,
-        siteName: base.siteName,
-        item: validItem,
-        quantity: validQty,
-        urgent: Boolean(parsed.urgent ?? base.urgent),
-        note: text.trim(),
-        source: 'gemini',
-      };
+    if (res.ok) {
+      const data = (await res.json()) as { text?: string };
+      const match = data.text?.match(/\{[\s\S]*\}/);
+      if (match) {
+        const parsedJson = JSON.parse(match[0]) as unknown;
+        const validated = validateGeminiIntakePayload(parsedJson, sites);
+        if (validated) {
+          const quantity = computeDemandQuantity(
+            validated.item,
+            validated.people,
+            validated.urgent
+          );
+          return {
+            siteId: validated.site.id,
+            siteName: validated.site.name,
+            item: validated.item,
+            peopleCount: validated.people,
+            quantity,
+            urgent: validated.urgent,
+            note: text.trim(),
+            source: 'gemini',
+          };
+        }
+      }
     }
   } catch {
-    // Fall back gracefully
+    // Reject invalid Gemini output and fall back to deterministic/cached parser
   }
 
-  const cached = geminiCache?.parsedOrders[key];
-  return cached ? { ...cached, source: 'cache' } : parseOrderDeterministic(text, sites, 'parser');
+  return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
 }
 
 export function getCachedOrTemplateWhy(params: {
@@ -178,12 +233,32 @@ export function getCachedOrTemplateWhy(params: {
   const stopSuffix =
     additionalStopsCount > 0 ? ` Added ${additionalStopsCount} follow-on stop(s) on same load.` : '';
 
-  if (cachedWhy && rejected.length > 0 && rejected[0].siteId === 'site_benz') {
+  const allowedNumbers = [
+    chosen.etaMinutes,
+    chosen.cost,
+    chosen.siteValue,
+    chosen.quantity,
+    ...(rejected[0]
+      ? [
+          rejected[0].etaMinutes,
+          rejected[0].cost,
+          rejected[0].siteValue,
+          rejected[0].quantity,
+        ]
+      : []),
+  ];
+
+  if (
+    cachedWhy &&
+    rejected.length > 0 &&
+    rejected[0].siteId === 'site_benz' &&
+    validateWhySentence(cachedWhy, allowedNumbers)
+  ) {
     return `${cachedWhy}${stopSuffix}`;
   }
   if (rejected.length === 0) {
-    return `${truckName} assigned to ${chosen.siteName} (${chosen.siteTier}) for ${chosen.quantity} ${chosen.item} from ${chosen.supplierName}: ETA ${chosen.etaMinutes.toFixed(1)} min, siteValue ${chosen.siteValue.toFixed(2)}, cost ${chosen.cost.toFixed(1)}.${stopSuffix}`;
+    return `${truckName} assigned to ${chosen.siteName} (${chosen.siteTier}) for ${chosen.quantity} ${chosen.item} from ${chosen.supplierName}: ETA ${chosen.etaMinutes.toFixed(1)} min, priority ${chosen.siteValue.toFixed(2)}.${stopSuffix}`;
   }
   const topRejected = rejected[0];
-  return `${chosen.siteName} (${chosen.siteTier}, value ${chosen.siteValue.toFixed(2)}, ETA ${chosen.etaMinutes.toFixed(1)} min, cost ${chosen.cost.toFixed(1)}) outranked ${topRejected.siteName} (${topRejected.siteTier}, value ${topRejected.siteValue.toFixed(2)}, ETA ${topRejected.etaMinutes.toFixed(1)} min, cost ${topRejected.cost.toFixed(1)}).${stopSuffix}`;
+  return `${chosen.siteName} (${chosen.siteTier}, priority ${chosen.siteValue.toFixed(2)}, ETA ${chosen.etaMinutes.toFixed(1)} min) outranked ${topRejected.siteName} (${topRejected.siteTier}, priority ${topRejected.siteValue.toFixed(2)}, ETA ${topRejected.etaMinutes.toFixed(1)} min).${stopSuffix}`;
 }

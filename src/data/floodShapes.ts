@@ -32,14 +32,14 @@ export const SAVED_FLOOD_SHAPES: FloodShape[] = [
   {
     id: 'flood_krishna_bhavanipuram',
     name: 'Krishna Barrage Bhavanipuram Approach',
-    description: 'Low-lying riverfront road near Bhavanipuram',
+    description: 'Bhavanipuram-GGH arterial corridor north of Krishna Barrage',
     coversBudameru: false,
     polygon: [
-      [80.6050, 16.5160],
-      [80.6180, 16.5160],
-      [80.6180, 16.5225],
-      [80.6050, 16.5225],
-      [80.6050, 16.5160],
+      [80.6170, 16.5135],
+      [80.6300, 16.5135],
+      [80.6300, 16.5215],
+      [80.6170, 16.5215],
+      [80.6170, 16.5135],
     ],
   },
   {

@@ -10,6 +10,7 @@ import { parseReliefNeedInput } from './engine/geminiClient';
 import {
   addAdHocOrder,
   applyInjectedFlood,
+  clearActiveFloods,
   createInitialSimulationState,
   resolveCommanderRequest,
   stepSimulation,
@@ -232,7 +233,7 @@ export function App() {
   };
 
   const handleClearFloods = () => {
-    setSimState((prev) => ({ ...prev, activeFloods: [] }));
+    setSimState((prev) => clearActiveFloods(prev));
   };
 
   const handleCommanderResolve = (requestId: string, action: CommanderResolution) => {
@@ -249,7 +250,7 @@ export function App() {
     });
     setSimState((prev) => addAdHocOrder(prev, parsed));
     setLastIntakeNotice(
-      `Added order (${parsed.source}): ${parsed.siteName}, ${parsed.quantity} ${parsed.item}`
+      `Added order (${parsed.source}): ${parsed.siteName}, ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''})`
     );
   };
 
@@ -284,6 +285,7 @@ export function App() {
           <MapView
             suppliers={simState.suppliers}
             sites={simState.sites}
+            orders={simState.orders}
             trucks={simState.trucks}
             activeFloods={simState.activeFloods}
             weatherReadings={simState.weatherReadings}

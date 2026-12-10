@@ -1,4 +1,5 @@
 import * as turf from '@turf/turf';
+import type { Feature, MultiPolygon, Polygon } from 'geojson';
 import { HAZARD_CLEARANCE_METERS } from '../config/weights';
 import type {
   ActiveFlood,
@@ -6,6 +7,71 @@ import type {
   WeatherHazardReading,
   WeatherSnapshot,
 } from '../types/domain';
+
+interface BBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+const floodGeomCache = new WeakMap<
+  LngLat[],
+  {
+    poly: Feature<Polygon>;
+    buffer300: Feature<Polygon | MultiPolygon> | null;
+    ringLine: ReturnType<typeof turf.lineString>;
+    bboxPadded: BBox;
+  }
+>();
+
+const routeFloodEvalCache = new WeakMap<
+  LngLat[],
+  Map<string, { intersectsFlood: boolean; intersectingFloodIds: string[]; minDistanceMeters: number }>
+>();
+
+const routeWeatherEvalCache = new WeakMap<LngLat[], Map<string, number>>();
+
+function computeBBox(coords: LngLat[], padDeg = 0): BBox {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < coords.length; i += 1) {
+    const x = coords[i][0];
+    const y = coords[i][1];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  return {
+    minX: minX - padDeg,
+    minY: minY - padDeg,
+    maxX: maxX + padDeg,
+    maxY: maxY + padDeg,
+  };
+}
+
+function bboxesOverlap(a: BBox, b: BBox): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
+function getCachedFloodGeom(flood: ActiveFlood) {
+  let cached = floodGeomCache.get(flood.polygon);
+  if (!cached) {
+    const poly = turf.polygon([flood.polygon]);
+    const buffer300 = turf.buffer(poly, HAZARD_CLEARANCE_METERS / 1000, {
+      units: 'kilometers',
+    }) as Feature<Polygon | MultiPolygon> | null;
+    const ringLine = turf.lineString(flood.polygon);
+    // 0.004 deg ~ 440 m padding covers 300 m clearance conservatively
+    const bboxPadded = computeBBox(flood.polygon, 0.004);
+    cached = { poly, buffer300, ringLine, bboxPadded };
+    floodGeomCache.set(flood.polygon, cached);
+  }
+  return cached;
+}
 
 export function rainMmToRisk(mmPerHour: number): number {
   if (mmPerHour <= 0) return 0;
@@ -95,42 +161,93 @@ export function evaluateRouteHazards(
     };
   }
 
-  const line = turf.lineString(geometry);
-  const intersectingFloodIds: string[] = [];
+  let intersectingFloodIds: string[] = [];
   let minDistanceMeters = HAZARD_CLEARANCE_METERS;
+  let line: ReturnType<typeof turf.lineString> | null = null;
+  let lineBbox: BBox | null = null;
 
-  for (const flood of activeFloods) {
-    const poly = turf.polygon([flood.polygon]);
-    if (turf.booleanIntersects(line, poly)) {
-      intersectingFloodIds.push(flood.id);
-      minDistanceMeters = 0;
-      continue;
-    }
+  if (activeFloods.length > 0) {
+    const floodKey = activeFloods.map((f) => f.id).join('|');
+    let perGeomFloodMap = routeFloodEvalCache.get(geometry);
+    const cachedFloodEval = perGeomFloodMap?.get(floodKey);
+    if (cachedFloodEval) {
+      intersectingFloodIds = cachedFloodEval.intersectingFloodIds;
+      minDistanceMeters = cachedFloodEval.minDistanceMeters;
+    } else {
+      lineBbox = computeBBox(geometry, 0);
+      for (const flood of activeFloods) {
+        const fg = getCachedFloodGeom(flood);
+        if (!bboxesOverlap(lineBbox, fg.bboxPadded)) {
+          continue;
+        }
+        if (!line) line = turf.lineString(geometry);
 
-    const buffer300 = turf.buffer(poly, HAZARD_CLEARANCE_METERS / 1000, { units: 'kilometers' });
-    if (buffer300 && turf.booleanIntersects(line, buffer300)) {
-      // Estimate closest vertex/ring distance in meters inside the 300 m buffer
-      const ringLine = turf.lineString(flood.polygon);
-      let localMinKm = HAZARD_CLEARANCE_METERS / 1000;
-      for (const coord of geometry) {
-        const dKm = turf.pointToLineDistance(turf.point(coord), ringLine, { units: 'kilometers' });
-        if (dKm < localMinKm) localMinKm = dKm;
+        if (turf.booleanIntersects(line, fg.poly)) {
+          intersectingFloodIds.push(flood.id);
+          minDistanceMeters = 0;
+          continue;
+        }
+
+        if (fg.buffer300 && turf.booleanIntersects(line, fg.buffer300)) {
+          let localMinKm = HAZARD_CLEARANCE_METERS / 1000;
+          for (const coord of geometry) {
+            const dKm = turf.pointToLineDistance(turf.point(coord), fg.ringLine, {
+              units: 'kilometers',
+            });
+            if (dKm < localMinKm) localMinKm = dKm;
+          }
+          for (const ringCoord of flood.polygon) {
+            const dKm = turf.pointToLineDistance(turf.point(ringCoord), line, {
+              units: 'kilometers',
+            });
+            if (dKm < localMinKm) localMinKm = dKm;
+          }
+          minDistanceMeters = Math.min(minDistanceMeters, Math.round(localMinKm * 1000));
+        }
       }
-      for (const ringCoord of flood.polygon) {
-        const dKm = turf.pointToLineDistance(turf.point(ringCoord), line, { units: 'kilometers' });
-        if (dKm < localMinKm) localMinKm = dKm;
+      if (!perGeomFloodMap) {
+        perGeomFloodMap = new Map();
+        routeFloodEvalCache.set(geometry, perGeomFloodMap);
       }
-      minDistanceMeters = Math.min(minDistanceMeters, Math.round(localMinKm * 1000));
+      perGeomFloodMap.set(floodKey, {
+        intersectsFlood: intersectingFloodIds.length > 0,
+        intersectingFloodIds,
+        minDistanceMeters,
+      });
     }
   }
 
   let weatherRisk = 0;
-  for (const wx of weatherReadings) {
-    const distKm = turf.pointToLineDistance(turf.point([wx.lng, wx.lat]), line, {
-      units: 'kilometers',
-    });
-    if (distKm <= 2.0 && wx.risk > weatherRisk) {
-      weatherRisk = wx.risk;
+  if (weatherReadings.length > 0) {
+    const wxKey = weatherReadings.map((w) => w.risk).join(',');
+    let perGeomWxMap = routeWeatherEvalCache.get(geometry);
+    const cachedWx = perGeomWxMap?.get(wxKey);
+    if (cachedWx !== undefined) {
+      weatherRisk = cachedWx;
+    } else {
+      if (!line) line = turf.lineString(geometry);
+      if (!lineBbox) lineBbox = computeBBox(geometry, 0);
+      for (const wx of weatherReadings) {
+        if (
+          wx.lng < lineBbox.minX - 0.022 ||
+          wx.lng > lineBbox.maxX + 0.022 ||
+          wx.lat < lineBbox.minY - 0.022 ||
+          wx.lat > lineBbox.maxY + 0.022
+        ) {
+          continue;
+        }
+        const distKm = turf.pointToLineDistance(turf.point([wx.lng, wx.lat]), line, {
+          units: 'kilometers',
+        });
+        if (distKm <= 2.0 && wx.risk > weatherRisk) {
+          weatherRisk = wx.risk;
+        }
+      }
+      if (!perGeomWxMap) {
+        perGeomWxMap = new Map();
+        routeWeatherEvalCache.set(geometry, perGeomWxMap);
+      }
+      perGeomWxMap.set(wxKey, weatherRisk);
     }
   }
 
@@ -139,9 +256,13 @@ export function evaluateRouteHazards(
     ? 0
     : Math.min(1, Math.max(0, minDistanceMeters / HAZARD_CLEARANCE_METERS));
   const crossesHighRiskZone = intersectsFlood || weatherRisk >= 0.75;
-  const riskPenaltyMinutes = Number(
-    ((intersectsFlood ? 30 : 0) + weatherRisk * 12).toFixed(1)
-  );
+  // Penalties apply ONLY to within-300 m flood proximity and rainfall risk.
+  // Flood intersection itself is infeasible (handled by caller as Infinity cost).
+  const proximityPenaltyMin =
+    !intersectsFlood && minDistanceMeters < HAZARD_CLEARANCE_METERS
+      ? (1 - hazardClearance) * 15
+      : 0;
+  const riskPenaltyMinutes = Number((proximityPenaltyMin + weatherRisk * 12).toFixed(1));
 
   return {
     intersectsFlood,

@@ -18,6 +18,7 @@ import type {
   ActiveFlood,
   LngLat,
   RegionalSupplier,
+  ReliefOrder,
   ReliefSite,
   SiteTier,
   Truck,
@@ -28,6 +29,7 @@ import { SUPPLY_ITEMS } from '../types/domain';
 interface MapViewProps {
   suppliers: RegionalSupplier[];
   sites: ReliefSite[];
+  orders: ReliefOrder[];
   trucks: Truck[];
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
@@ -98,6 +100,7 @@ function DrawClickHandler({
 export function MapView({
   suppliers,
   sites,
+  orders,
   trucks,
   activeFloods,
   weatherReadings,
@@ -291,16 +294,21 @@ export function MapView({
           const color = TIER_COLORS[site.tier];
           const totalNeed =
             site.needs.Water + site.needs.Medkits + site.needs.Food + site.needs.Blankets;
+          const blockedOrders = orders.filter(
+            (o) => o.siteId === site.id && o.status === 'blocked'
+          );
+          const isBlocked = blockedOrders.length > 0;
           return (
             <CircleMarker
               key={site.id}
               center={[site.lat, site.lng]}
               radius={site.tier === 'Hospital' ? 9 : site.tier === 'Shelter' ? 8 : 7}
               pathOptions={{
-                color,
+                color: isBlocked ? '#EF4444' : color,
                 fillColor: color,
                 fillOpacity: totalNeed > 0 ? 0.85 : 0.45,
-                weight: site.vulnerable ? 2.5 : 1.5,
+                weight: isBlocked ? 3 : site.vulnerable ? 2.5 : 1.5,
+                dashArray: isBlocked ? '3 3' : undefined,
               }}
             >
               <Popup>
@@ -311,6 +319,11 @@ export function MapView({
                       {site.tier}
                     </span>
                   </div>
+                  {isBlocked && (
+                    <div className="font-mono text-[11px] px-1.5 py-1 rounded-sm bg-danger-container text-on-danger-container border border-danger/40">
+                      BLOCKED: {blockedOrders[0].blockedReason ?? 'cut off by flood'}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-[11px] text-on-surface-muted">
                     <span>Pop: {site.population.toLocaleString()} (Simulated)</span>
                     {site.vulnerable && (
