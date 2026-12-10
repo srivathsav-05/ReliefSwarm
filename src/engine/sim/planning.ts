@@ -62,43 +62,29 @@ export function markBlockedOrders(params: {
   }
 }
 
-/** Runs scarcity caps, Hungarian Round 1, multi-stop Round 2+, and Human Commander gating. */
-export function planIdleTruckDispatches(params: {
+/** Builds Hungarian Round 1 + multi-stop Round 2+ truck assignment plans without dispatching yet. */
+export function buildAssignedTruckPlans(params: {
   trucks: Truck[];
   suppliers: RegionalSupplier[];
   sites: ReliefSite[];
   orders: ReliefOrder[];
   nextSimTime: number;
-  lastWeatherPollSimSec: number;
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
   rejectedCooldowns: string[];
-  commanderQueue: CommanderRequest[];
-  geminiCache: GeminiCacheSnapshot | null;
-  decisionCounterStart: number;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
-}): { newDecisions: DecisionCard[]; autonomousDelta: number; dispatchesDelta: number } {
+}): { assignedPlans: AssignedTruckPlan[]; claimedOrderIndices: Set<number> } {
   const {
     trucks,
     suppliers,
     sites,
     orders,
     nextSimTime,
-    lastWeatherPollSimSec,
     snapshot,
     activeFloods,
     weatherReadings,
     rejectedCooldowns,
-    commanderQueue,
-    geminiCache,
-    pushFeed,
   } = params;
-
-  const newDecisions: DecisionCard[] = [];
-  let decisionCounter = params.decisionCounterStart;
-  let autonomousDelta = 0;
-  let dispatchesDelta = 0;
 
   const idleTruckIndices: number[] = [];
   trucks.forEach((t, idx) => {
@@ -118,7 +104,7 @@ export function planIdleTruckDispatches(params: {
     }
   });
   if (idleTruckIndices.length === 0 || openOrderIndices.length === 0) {
-    return { newDecisions, autonomousDelta, dispatchesDelta };
+    return { assignedPlans: [], claimedOrderIndices: new Set<number>() };
   }
 
   const scarcityCaps = computeScarcityOrderCaps(
@@ -319,19 +305,47 @@ export function planIdleTruckDispatches(params: {
       item.remainingCap -= bestExtra.qty;
       item.lastSiteId = bestExtra.site.id;
     }
+  }
 
+  return { assignedPlans: assignedTrucks, claimedOrderIndices };
+}
+
+/** Runs scarcity caps, Hungarian Round 1, multi-stop Round 2+, and Human Commander gating. */
+export function planIdleTruckDispatches(params: {
+  trucks: Truck[];
+  suppliers: RegionalSupplier[];
+  sites: ReliefSite[];
+  orders: ReliefOrder[];
+  nextSimTime: number;
+  lastWeatherPollSimSec: number;
+  snapshot: RouteSnapshot | null;
+  activeFloods: ActiveFlood[];
+  weatherReadings: WeatherHazardReading[];
+  rejectedCooldowns: string[];
+  commanderQueue: CommanderRequest[];
+  geminiCache: GeminiCacheSnapshot | null;
+  decisionCounterStart: number;
+  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+}): { newDecisions: DecisionCard[]; autonomousDelta: number; dispatchesDelta: number } {
+  const { assignedPlans, claimedOrderIndices } = buildAssignedTruckPlans(params);
+  const newDecisions: DecisionCard[] = [];
+  let decisionCounter = params.decisionCounterStart;
+  let autonomousDelta = 0;
+  let dispatchesDelta = 0;
+
+  for (const item of assignedPlans) {
     const res = finalizeTruckDispatch({
       item,
       claimedOrderIndices,
-      nextSimTime,
-      lastWeatherPollSimSec,
-      activeFloods,
-      weatherReadings,
-      commanderQueue,
-      geminiCache,
+      nextSimTime: params.nextSimTime,
+      lastWeatherPollSimSec: params.lastWeatherPollSimSec,
+      activeFloods: params.activeFloods,
+      weatherReadings: params.weatherReadings,
+      commanderQueue: params.commanderQueue,
+      geminiCache: params.geminiCache,
       decisionCounter,
       newDecisions,
-      pushFeed,
+      pushFeed: params.pushFeed,
     });
     autonomousDelta += res.autonomousDelta;
     dispatchesDelta += res.dispatchesDelta;

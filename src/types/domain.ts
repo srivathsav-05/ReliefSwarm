@@ -143,6 +143,13 @@ export interface ConfidenceBreakdown {
   stockCertainty: number;
 }
 
+export interface AgentThreadMessage {
+  role: AgentRole;
+  label: string;
+  kind: string;
+  summary: string;
+}
+
 export interface DecisionCard {
   id: string;
   simTimeSec: number;
@@ -159,6 +166,7 @@ export interface DecisionCard {
   confidence: ConfidenceBreakdown;
   autonomous: boolean;
   whyText: string;
+  negotiationThread?: AgentThreadMessage[];
 }
 
 export interface AgentFeedEntry {

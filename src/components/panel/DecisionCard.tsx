@@ -130,6 +130,24 @@ export function DecisionCard({ decisions }: DecisionCardProps) {
               ))}
             </div>
           )}
+
+          {currentDecision.negotiationThread && currentDecision.negotiationThread.length > 0 && (
+            <div className="space-y-1 pt-1 border-t border-outline">
+              <div className="font-label text-[10px] uppercase text-on-surface-muted">
+                Negotiation Thread
+              </div>
+              <ul className="space-y-0.5 text-[10px] font-mono">
+                {currentDecision.negotiationThread.map((msg, idx) => (
+                  <li
+                    key={`${msg.role}_${msg.kind}_${idx}`}
+                    className="bg-surface-panel px-1.5 py-0.5 rounded-sm border border-outline/70 text-on-surface-muted"
+                  >
+                    <span className="text-primary">{msg.label}</span> [{msg.kind}]: {msg.summary}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </section>
