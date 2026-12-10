@@ -21,34 +21,41 @@
 
 ## Phase 3: Proof, Calibration, Auto-Play Demo & Benchmark
 
-### Headless Benchmark (30 Seeded Variations, Same Cached ORS Routes)
+### Headless Benchmark (30 Seeded Variations, Conditional Flood Hits & Real `dataFreshness`)
+- Each seeded run jitters all 20 request timings (so hospital time-to-first-aid varies naturally; Seed `0` stays unjittered for headline) and injects the flood on the first tick after `floodTimeSec` where it intersects at least one moving truck's active leg (rotating to the next saved flood shape if none intersects within 10 sim min). Runs in a module Web Worker (`src/workers/benchmark.worker.ts`) with live `"Run X/30"` progress bar.
 - **Baseline A (Normal Dispatch)**: Nearest free truck to oldest open order, single stop, no triage, avoids floods known at dispatch time, discovers new floods en route with +18 min penalty.
-  - Priority-weighted delivered: `63.8%` (`48.6 - 69.2%`)
-  - Requests fulfilled: `58.2%` (`40.0 - 70.0%`)
-  - Hospital time-to-first-aid: `12.0 min` (`12.0 - 12.0`)
-  - Avg delivery time: `40.5 min` (`31.9 - 48.3`)
-  - Total replans: `0` (`0 - 0`) | Wasted trips: `0.5` (`0 - 2`)
+  - Priority-weighted delivered: `65.4%` (`49.0 - 73.0%`) | Headline: `68.8%`
+  - Requests fulfilled: `61.5%` (`45.0 - 70.0%`) | Headline: `65.0%`
+  - Hospital time-to-first-aid: `20.0 min` (`11.3 - 56.2`) | Headline: `12.0 min`
+  - Avg delivery time: `41.4 min` (`32.6 - 49.4`) | Headline: `40.1 min`
+  - Total replans: `0` (`0 - 0`) | Wasted trips: `1.8` (`1 - 3`)
+  - Flood delay minutes: `31.8 min` (`18.0 - 54.0`) | Caught in flood: `1.8` (`1 - 3`)
 - **Baseline B (Greedy Priority)**: Highest `siteValue` open order first, single stop, no proactive flood planning or live replanning.
-  - Priority-weighted delivered: `67.3%` (`56.0 - 76.0%`)
-  - Requests fulfilled: `54.7%` (`45.0 - 65.0%`)
-  - Hospital time-to-first-aid: `11.3 min` (`11.3 - 11.3`)
-  - Avg delivery time: `37.8 min` (`32.2 - 46.7`)
-  - Total replans: `0` (`0 - 0`) | Wasted trips: `5.1` (`0 - 11`)
-- **ReliefSwarm (Multi-Agent)**: Priority triage, hospital-first scarcity rule, Hungarian Round 1 + multi-stop Round 2+, proactive weather/flood avoidance, live replanning.
-  - Priority-weighted delivered: `77.6%` (`72.9 - 84.3%`)
-  - Requests fulfilled: `54.2%` (`45.0 - 60.0%`)
-  - Hospital time-to-first-aid: `11.3 min` (`11.3 - 11.3`)
-  - Avg delivery time: `34.9 min` (`29.9 - 40.5`)
-  - Total replans: `0.4` (`0 - 1`) | Wasted trips: `0` (`0 - 0`)
+  - Priority-weighted delivered: `62.5%` (`53.2 - 69.1%`) | Headline: `67.7%`
+  - Requests fulfilled: `51.3%` (`40.0 - 60.0%`) | Headline: `55.0%`
+  - Hospital time-to-first-aid: `20.2 min` (`11.3 - 42.5`) | Headline: `11.3 min`
+  - Avg delivery time: `38.4 min` (`26.9 - 48.0`) | Headline: `33.3 min`
+  - Total replans: `0` (`0 - 0`) | Wasted trips: `8.4` (`2 - 13`)
+  - Flood delay minutes: `151.2 min` (`36.0 - 234.0`) | Caught in flood: `8.4` (`2 - 13`)
+- **ReliefSwarm (Multi-Agent)**: Priority triage, hospital-first scarcity rule, Hungarian Round 1 + multi-stop Round 2+, proactive weather/flood avoidance, live replanning, simulated GPS (`30 s`) & weather polling (`10 min`).
+  - Priority-weighted delivered: `73.9%` (`65.1 - 82.1%`) | Headline: `77.4%`
+  - Requests fulfilled: `54.0%` (`45.0 - 65.0%`) | Headline: `65.0%`
+  - Hospital time-to-first-aid: `19.5 min` (`11.3 - 43.8`) | Headline: `11.3 min`
+  - Avg delivery time: `35.2 min` (`25.4 - 44.9`) | Headline: `35.9 min`
+  - Total replans: `1.1` (`0 - 3`) | Wasted trips: `0` (`0 - 0`)
+  - Flood delay minutes: `5.6 min` (`0.0 - 41.8`) | Caught in flood: `0` (`0 - 0`)
 
-### Autonomy Calibration (`src/config/weights.ts`, 0.75 threshold kept fixed)
+### Telemetry Freshness, GPS Dropout & Autonomy Calibration (`src/config/weights.ts`, 0.75 threshold kept fixed)
+- **Real `dataFreshness`**: Trucks report GPS every `30 sim s` (`GPS_REPORT_INTERVAL_SIM_SEC`) and weather replay is polled every `10 sim min` (`WEATHER_POLL_INTERVAL_SIM_SEC = 600`). `dataFreshness = min(max(0, 1 - weatherAgeMin / 60), max(0, 1 - gpsAgeMin / 60))`.
+- **Chaos: GPS Dropout**: Offline-safe `"GPS Dropout"` pauses a truck's telemetry for `10 sim min` (`600 s`), dropping `dataFreshness` and holding that truck's dispatches for Human Commander confirmation.
 - **BEFORE Tuning** (`margin: 0.40, hazardClearance: 0.25, dataFreshness: 0.20, stockCertainty: 0.15`, `MARGIN_NORMALIZATION_MIN = 10`):
   - Mean autonomy: **`42.5%`** (min `29.2%`, max `58.3%`); headline `62.5%`.
-  - Per-run % (seeds 1..30): `39.1, 31.8, 39.1, 45.8, 58.3, 47.6, 30.8, 39.1, 56.5, 48.0, 47.6, 36.0, 34.8, 44.0, 54.2, 54.5, 32.0, 37.5, 47.8, 38.5, 52.6, 29.2, 34.6, 37.5, 40.0, 47.6, 40.0, 43.5, 44.0, 44.4`.
-- **AFTER Tuning** (`margin: 0.15, hazardClearance: 0.36, dataFreshness: 0.35, stockCertainty: 0.14`, `MARGIN_NORMALIZATION_MIN = 2.0`, `AUTONOMY_CONFIDENCE_THRESHOLD = 0.75` unchanged):
+- **AFTER Tuning (hardcoded freshness = 1)** (`margin: 0.15, hazardClearance: 0.36, dataFreshness: 0.35, stockCertainty: 0.14`, `MARGIN_NORMALIZATION_MIN = 2.0`, `AUTONOMY_CONFIDENCE_THRESHOLD = 0.75` unchanged):
   - Mean autonomy: **`89.6%`** (min `68.0%`, max `100.0%`); headline `100.0%`.
-  - Per-run % (seeds 1..30): `95.7, 77.3, 87.0, 91.7, 91.7, 100.0, 76.9, 87.0, 100.0, 88.0, 95.2, 68.0, 91.3, 100.0, 95.8, 100.0, 72.0, 91.7, 100.0, 92.3, 100.0, 70.8, 88.5, 83.3, 88.0, 95.2, 76.0, 87.0, 100.0, 96.3`.
-  - Flood-crossing and near-hazard routes continue to escalate to Human Commander as required.
+- **AFTER Tuning + Real `dataFreshness` (30 s GPS + 10 min weather polling, conditional flood hits)**:
+  - Mean autonomy: **`90.2%`** (min `64.0%`, max `100.0%`); headline **`100.0%`**.
+  - Per-run % (seeds 1..30): `100.0, 79.2, 86.4, 90.5, 100.0, 100.0, 80.8, 91.3, 95.8, 90.9, 100.0, 64.0, 84.0, 100.0, 100.0, 100.0, 95.7, 87.0, 95.7, 100.0, 100.0, 75.0, 72.7, 92.6, 95.0, 85.7, 82.1, 91.7, 81.8, 89.5`.
+  - Flood-crossing, near-hazard (<300 m), and GPS-dropout routes continue to escalate to Human Commander as required.
 
 ### Conditional Auto-Play Demo
-- `src/data/demoFlood.ts` triggers `flood_jakkapudi_link` on the first tick at or after `330 s` where `Truck 2` is actively en route on an intersecting leg (verified at both `1x` and `10x` speeds), reroutes live, and launches the 30-run Benchmark Scoreboard.
+- `src/data/demoFlood.ts` triggers `flood_jakkapudi_link` on the first tick at or after `330 s` where `Truck 2` is actively en route on an intersecting leg (verified at both `1x` and `10x` speeds), reroutes live, and launches the 30-run Benchmark Scoreboard in the Web Worker.

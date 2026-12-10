@@ -1,7 +1,10 @@
 import * as turf from '@turf/turf';
 import {
   AUTONOMY_CONFIDENCE_THRESHOLD,
+  GPS_DROPOUT_DURATION_SIM_SEC,
+  GPS_REPORT_INTERVAL_SIM_SEC,
   LOADING_DURATION_SIM_SEC,
+  WEATHER_POLL_INTERVAL_SIM_SEC,
 } from '../config/weights';
 import {
   INITIAL_SITES,
@@ -30,7 +33,7 @@ import type {
   WeatherSnapshot,
 } from '../types/domain';
 import { SUPPLY_ITEMS } from '../types/domain';
-import { computeConfidence, computeSiteValue, computeTripCost } from './cost';
+import { computeConfidence, computeDataFreshness, computeSiteValue, computeTripCost } from './cost';
 import { resolveOfflineFloodReroute } from './floodReroute';
 import { getCachedOrTemplateWhy } from './geminiClient';
 import { solveHungarian } from './hungarian';
@@ -106,10 +109,13 @@ export function createInitialSimulationState(): SimulationState {
     rejectedCooldowns: [],
     weatherReadings: [],
     weatherSourceLabel: 'Rainfall: Open-Meteo archive, 31 Aug - 2 Sep 2024',
+    lastWeatherPollSimSec: 0,
     lastUpdateSimSec: 0,
     autonomousDispatches: 0,
     totalDispatches: 0,
     totalReplans: 0,
+    floodDelayMinutes: 0,
+    trucksCaughtInFlood: 0,
   };
 }
 
@@ -485,6 +491,34 @@ export function clearActiveFloods(prevState: SimulationState): SimulationState {
   };
 }
 
+export function triggerGpsDropout(
+  prevState: SimulationState,
+  truckId?: string
+): SimulationState {
+  const trucks = prevState.trucks.map(cloneTruck);
+  const target =
+    (truckId ? trucks.find((t) => t.id === truckId) : undefined) ??
+    trucks.find((t) => t.status === 'idle') ??
+    trucks[0];
+  if (!target) return prevState;
+
+  target.gpsDropoutUntilSimSec = prevState.simTimeSec + GPS_DROPOUT_DURATION_SIM_SEC;
+
+  const entry: AgentFeedEntry = {
+    id: `feed_gps_${prevState.feed.length + 1}_${Math.round(prevState.simTimeSec)}`,
+    simTimeSec: prevState.simTimeSec,
+    agent: 'route',
+    agentLabel: 'Route Safety',
+    message: `GPS dropout injected on ${target.name} for 10 sim min (telemetry paused until ${formatSimTime(target.gpsDropoutUntilSimSec)}).`,
+  };
+
+  return {
+    ...prevState,
+    trucks,
+    feed: [entry, ...prevState.feed].slice(0, 100),
+  };
+}
+
 export function applyInjectedFlood(
   prevState: SimulationState,
   flood: ActiveFlood,
@@ -509,6 +543,7 @@ export function applyInjectedFlood(
   const newFeed: AgentFeedEntry[] = [];
   let feedCounter = prevState.feed.length;
   let totalReplans = prevState.totalReplans;
+  let floodDelayMinutes = prevState.floodDelayMinutes;
 
   const pushFeed = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
     feedCounter += 1;
@@ -619,7 +654,11 @@ export function applyInjectedFlood(
         bestCost: blockedAlt.cost,
         secondBestCost: null,
         hazardClearance: 0,
-        dataFreshness: 1,
+        dataFreshness: computeDataFreshness(
+          prevState.simTimeSec,
+          prevState.lastWeatherPollSimSec,
+          truck.lastGpsReportSimSec
+        ),
         stockCertainty: 1,
       });
 
@@ -656,7 +695,11 @@ export function applyInjectedFlood(
       bestCost: rerouteDurationSec / 60 + detourHazard.riskPenaltyMinutes,
       secondBestCost: origRemainingMin + 25,
       hazardClearance: detourHazard.hazardClearance,
-      dataFreshness: 1,
+      dataFreshness: computeDataFreshness(
+        prevState.simTimeSec,
+        prevState.lastWeatherPollSimSec,
+        truck.lastGpsReportSimSec
+      ),
       stockCertainty: 1,
     });
 
@@ -670,6 +713,9 @@ export function applyInjectedFlood(
         etaMinutes: Number((rerouteDurationSec / 60).toFixed(1)),
       };
       totalReplans += 1;
+      floodDelayMinutes = Number(
+        (floodDelayMinutes + Math.max(0, rerouteDurationSec / 60 - origRemainingMin)).toFixed(1)
+      );
 
       pushFeed(
         'route',
@@ -782,6 +828,7 @@ export function applyInjectedFlood(
     commanderQueue,
     rejectedCooldowns: [], // Flood changed -> reset cooldowns
     totalReplans,
+    floodDelayMinutes,
     feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
   };
 }
@@ -805,6 +852,7 @@ export function resolveCommanderRequest(
 
   let totalDispatches = prevState.totalDispatches;
   let totalReplans = prevState.totalReplans;
+  let floodDelayMinutes = prevState.floodDelayMinutes;
   const newDecisions = [...prevState.decisions];
   const newFeed = [...prevState.feed];
 
@@ -913,17 +961,25 @@ export function resolveCommanderRequest(
     } else {
       // Reroute mode for an already-moving truck
       if (action === 'reroute' && req.rerouteOption && req.rerouteGeometry && truck.activeLeg) {
+        const origRemMin = Math.max(
+          0,
+          (truck.activeLeg.totalDurationSec - truck.activeLeg.elapsedSec) / 60
+        );
+        const nextDurSec = req.rerouteDurationSec ?? truck.activeLeg.totalDurationSec;
         truck.activeLeg = {
           ...truck.activeLeg,
           geometry: req.rerouteGeometry,
-          totalDurationSec: req.rerouteDurationSec ?? truck.activeLeg.totalDurationSec,
+          totalDurationSec: nextDurSec,
           variantIndex: req.rerouteVariantIndex ?? 99,
           elapsedSec: 0,
-          etaMinutes: Number(((req.rerouteDurationSec ?? truck.activeLeg.totalDurationSec) / 60).toFixed(1)),
+          etaMinutes: Number((nextDurSec / 60).toFixed(1)),
         };
         truck.status = truck.resumeStatus ?? 'en_route_site';
         truck.resumeStatus = undefined;
         totalReplans += 1;
+        floodDelayMinutes = Number(
+          (floodDelayMinutes + Math.max(0, nextDurSec / 60 - origRemMin)).toFixed(1)
+        );
       } else if (action === 'approve') {
         // Never allow approving an intersecting flood path on reroute if it was blocked
         truck.status = truck.resumeStatus ?? 'en_route_site';
@@ -971,6 +1027,7 @@ export function resolveCommanderRequest(
     feed: newFeed.slice(0, 100),
     totalDispatches,
     totalReplans,
+    floodDelayMinutes,
   };
 }
 
@@ -1022,6 +1079,8 @@ export function stepSimulation(
   let decisionCounter = prevState.decisions.length;
   let autonomousDispatches = prevState.autonomousDispatches;
   let totalDispatches = prevState.totalDispatches;
+  let lastWeatherPollSimSec = prevState.lastWeatherPollSimSec;
+  let trucksCaughtInFlood = prevState.trucksCaughtInFlood;
 
   const pushFeed = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
     feedCounter += 1;
@@ -1034,20 +1093,35 @@ export function stepSimulation(
     });
   };
 
-  const weatherReadings =
-    liveWeatherReadings && liveWeatherReadings.length > 0
-      ? liveWeatherReadings
-      : getWeatherReadingsAtSimTime(weatherSnapshot, nextSimTime);
+  // Weather replay is polled every 10 sim minutes (600 sim s)
+  const shouldPollWeather =
+    prevState.weatherReadings.length === 0 ||
+    nextSimTime - lastWeatherPollSimSec >= WEATHER_POLL_INTERVAL_SIM_SEC;
 
-  const prevHour = Math.floor(prevState.simTimeSec / 3600);
-  const nextHour = Math.floor(nextSimTime / 3600);
-  if (weatherReadings.length > 0 && (nextHour > prevHour || prevState.weatherReadings.length === 0)) {
+  const weatherReadings = shouldPollWeather
+    ? liveWeatherReadings && liveWeatherReadings.length > 0
+      ? liveWeatherReadings
+      : getWeatherReadingsAtSimTime(weatherSnapshot, nextSimTime)
+    : prevState.weatherReadings;
+
+  if (shouldPollWeather && weatherReadings.length > 0) {
+    lastWeatherPollSimSec = nextSimTime;
     const maxPt = weatherReadings.reduce((a, b) => (b.precipitationMm > a.precipitationMm ? b : a));
     pushFeed(
       'weather',
       'Weather & Hazard',
-      `Rainfall update: peak ${maxPt.precipitationMm.toFixed(1)} mm/h at ${maxPt.pointName} (risk ${maxPt.risk.toFixed(2)}).`
+      `Rainfall poll (10m interval): peak ${maxPt.precipitationMm.toFixed(1)} mm/h at ${maxPt.pointName} (risk ${maxPt.risk.toFixed(2)}).`
     );
+  }
+
+  // Simulated GPS: each truck reports position every 30 sim s unless in GPS dropout
+  for (const truck of trucks) {
+    if (
+      nextSimTime >= truck.gpsDropoutUntilSimSec &&
+      nextSimTime - truck.lastGpsReportSimSec >= GPS_REPORT_INTERVAL_SIM_SEC
+    ) {
+      truck.lastGpsReportSimSec = nextSimTime;
+    }
   }
 
   // 1. Trigger scheduled scenario requests
@@ -1104,15 +1178,27 @@ export function stepSimulation(
   }
 
   // 2. Advance moving / loading trucks
+  const isInsideAnyFlood = (lat: number, lng: number): boolean => {
+    if (prevState.activeFloods.length === 0) return false;
+    const pt = turf.point([lng, lat]);
+    return prevState.activeFloods.some((fl) =>
+      turf.booleanPointInPolygon(pt, turf.polygon([fl.polygon]))
+    );
+  };
+
   for (const truck of trucks) {
     if (truck.status === 'holding') continue;
 
     if (truck.status === 'en_route_supplier' && truck.activeLeg) {
+      const wasInside = isInsideAnyFlood(truck.lat, truck.lng);
       truck.activeLeg.elapsedSec += dtSimSeconds * truck.speedMultiplier;
       const progress = truck.activeLeg.elapsedSec / truck.activeLeg.totalDurationSec;
       const pos = interpolateAlongGeometry(truck.activeLeg.geometry, progress);
       truck.lat = pos.lat;
       truck.lng = pos.lng;
+      if (!wasInside && isInsideAnyFlood(truck.lat, truck.lng)) {
+        trucksCaughtInFlood += 1;
+      }
 
       if (progress >= 1) {
         const sup = suppliers.find((s) => s.id === truck.activeLeg!.targetId);
@@ -1178,11 +1264,15 @@ export function stepSimulation(
         }
       }
     } else if (truck.status === 'en_route_site' && truck.activeLeg) {
+      const wasInside = isInsideAnyFlood(truck.lat, truck.lng);
       truck.activeLeg.elapsedSec += dtSimSeconds * truck.speedMultiplier;
       const progress = truck.activeLeg.elapsedSec / truck.activeLeg.totalDurationSec;
       const pos = interpolateAlongGeometry(truck.activeLeg.geometry, progress);
       truck.lat = pos.lat;
       truck.lng = pos.lng;
+      if (!wasInside && isInsideAnyFlood(truck.lat, truck.lng)) {
+        trucksCaughtInFlood += 1;
+      }
 
       if (progress >= 1) {
         const currentStop = truck.stops.shift();
@@ -1567,15 +1657,23 @@ export function stepSimulation(
       const reservedQty = chosenAlt.quantity;
       const stockCertainty = plannedQty > 0 ? Math.min(1, reservedQty / plannedQty) : 1;
 
+      const dataFreshness = computeDataFreshness(
+        nextSimTime,
+        lastWeatherPollSimSec,
+        item.truck.lastGpsReportSimSec
+      );
+      const gpsDropoutActive = nextSimTime < item.truck.gpsDropoutUntilSimSec;
+
       const confidence = computeConfidence({
         bestCost: chosenAlt.cost,
         secondBestCost,
         hazardClearance: item.primaryCandidate.hazardClearance,
-        dataFreshness: 1.0,
+        dataFreshness,
         stockCertainty,
       });
 
       const needsCommander =
+        gpsDropoutActive ||
         confidence.total < AUTONOMY_CONFIDENCE_THRESHOLD ||
         item.primaryCandidate.crossesHighRiskZone;
 
@@ -1654,15 +1752,23 @@ export function stepSimulation(
         const rerouteAlt =
           unclaimedAlternatives.find((a) => a.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes) ??
           null;
-        const reason = item.primaryCandidate.crossesHighRiskZone
-          ? 'Route crosses high-risk rainfall zone'
-          : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
+        const gpsAgeMin = Math.max(
+          0,
+          (nextSimTime - item.truck.lastGpsReportSimSec) / 60
+        );
+        const reason = gpsDropoutActive
+          ? `GPS dropout on ${item.truck.name} (stale ${gpsAgeMin.toFixed(1)}m)`
+          : item.primaryCandidate.crossesHighRiskZone
+            ? 'Route crosses high-risk rainfall zone'
+            : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
 
-        const advisoryText = item.primaryCandidate.crossesHighRiskZone
-          ? geminiCache?.advisories.high_risk ??
-            `Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.`
-          : geminiCache?.advisories.low_confidence ??
-            `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`;
+        const advisoryText = gpsDropoutActive
+          ? `${item.truck.name} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`
+          : item.primaryCandidate.crossesHighRiskZone
+            ? geminiCache?.advisories.high_risk ??
+              `Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.`
+            : geminiCache?.advisories.low_confidence ??
+              `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`;
 
         commanderQueue.push({
           id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,
@@ -1710,10 +1816,12 @@ export function stepSimulation(
     commanderQueue,
     rejectedCooldowns,
     weatherReadings,
+    lastWeatherPollSimSec,
     decisions: [...newDecisions.reverse(), ...prevState.decisions].slice(0, 40),
     feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
     lastUpdateSimSec: nextSimTime,
     autonomousDispatches,
     totalDispatches,
+    trucksCaughtInFlood,
   };
 }

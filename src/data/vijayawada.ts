@@ -200,6 +200,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
   {
     id: 'trk_2',
@@ -218,6 +220,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
   {
     id: 'trk_3',
@@ -236,6 +240,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
   {
     id: 'trk_4',
@@ -254,6 +260,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
   {
     id: 'trk_5',
@@ -272,6 +280,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
   {
     id: 'trk_6',
@@ -290,6 +300,8 @@ export const INITIAL_TRUCKS: Truck[] = [
     activeLeg: null,
     loadingRemainingSec: 0,
     deliveriesCompleted: 0,
+    lastGpsReportSimSec: 0,
+    gpsDropoutUntilSimSec: 0,
   },
 ];
 

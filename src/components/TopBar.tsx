@@ -4,6 +4,7 @@ import {
   Pause,
   Play,
   PlayCircle,
+  Radio,
   RotateCcw,
   Waves,
   Wifi,
@@ -24,11 +25,13 @@ interface TopBarProps {
   injectFloodOpen: boolean;
   autoPlayActive: boolean;
   benchmarkRunning: boolean;
+  benchmarkProgress: { completed: number; total: number } | null;
   onStartPause: () => void;
   onReset: () => void;
   onSpeedChange: (speed: number) => void;
   onToggleOnline: () => void;
   onToggleInjectFlood: () => void;
+  onGpsDropout: () => void;
   onRunBenchmark: () => void;
   onToggleAutoPlay: () => void;
 }
@@ -47,11 +50,13 @@ export function TopBar({
   injectFloodOpen,
   autoPlayActive,
   benchmarkRunning,
+  benchmarkProgress,
   onStartPause,
   onReset,
   onSpeedChange,
   onToggleOnline,
   onToggleInjectFlood,
+  onGpsDropout,
   onRunBenchmark,
   onToggleAutoPlay,
 }: TopBarProps) {
@@ -150,14 +155,29 @@ export function TopBar({
 
         <button
           type="button"
+          onClick={onGpsDropout}
+          disabled={routesStatus !== 'ready'}
+          className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface hover:border-warning font-label text-label-md transition-colors duration-state-change disabled:opacity-45"
+          title="Pause GPS telemetry for one truck for 10 sim min (offline-safe chaos test)"
+        >
+          <Radio className="w-3.5 h-3.5 text-warning" />
+          <span className="hidden lg:inline">GPS Dropout</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onRunBenchmark}
           disabled={startDisabled || benchmarkRunning}
           className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change disabled:opacity-45"
-          title="Run 30-variation headless benchmark comparing Normal Dispatch, Greedy Priority, and ReliefSwarm"
+          title="Run 30-variation headless benchmark in a Web Worker"
         >
           <BarChart3 className="w-3.5 h-3.5 text-primary" />
           <span className="hidden md:inline">
-            {benchmarkRunning ? 'Running...' : 'Run Benchmark'}
+            {benchmarkRunning && benchmarkProgress
+              ? `Run ${benchmarkProgress.completed}/${benchmarkProgress.total}`
+              : benchmarkRunning
+                ? 'Running...'
+                : 'Run Benchmark'}
           </span>
         </button>
 

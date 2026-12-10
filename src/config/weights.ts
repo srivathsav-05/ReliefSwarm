@@ -50,3 +50,6 @@ export const AUTONOMY_CONFIDENCE_THRESHOLD = 0.75;
 export const HAZARD_CLEARANCE_METERS = 300;
 export const LOADING_DURATION_SIM_SEC = 45;
 export const URGENCY_MAX_WAIT_MIN = 120;
+export const GPS_REPORT_INTERVAL_SIM_SEC = 30;
+export const WEATHER_POLL_INTERVAL_SIM_SEC = 600; // 10 sim min
+export const GPS_DROPOUT_DURATION_SIM_SEC = 600; // 10 sim min

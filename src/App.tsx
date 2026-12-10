@@ -18,6 +18,7 @@ import {
   resolveCommanderRequest,
   stepSimulation,
   tickCommanderQueue,
+  triggerGpsDropout,
 } from './engine/simulator';
 import { fetchLiveWeatherReadings } from './engine/weather';
 import type {
@@ -50,8 +51,13 @@ export function App() {
   const [activeTab, setActiveTab] = useState<PanelTab>('overview');
   const [benchmarkReport, setBenchmarkReport] = useState<BenchmarkReport | null>(null);
   const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [benchmarkProgress, setBenchmarkProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [autoPlayActive, setAutoPlayActive] = useState(false);
   const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
+  const workerRef = useRef<Worker | null>(null);
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
@@ -127,17 +133,65 @@ export function App() {
   }, [onlineMode, liveWeatherEnabled]);
 
   const executeBenchmark = useCallback(() => {
-    if (!snapshotRef.current) return;
+    if (!snapshotRef.current || benchmarkRunning) return;
     setBenchmarkRunning(true);
+    setBenchmarkProgress({ completed: 0, total: 30 });
+    setActiveTab('benchmark');
+
+    if (typeof Worker !== 'undefined') {
+      workerRef.current?.terminate();
+      const worker = new Worker(
+        new URL('./workers/benchmark.worker.ts', import.meta.url),
+        { type: 'module' }
+      );
+      workerRef.current = worker;
+      worker.onmessage = (
+        event: MessageEvent<
+          | { type: 'progress'; completed: number; total: number }
+          | { type: 'done'; report: BenchmarkReport }
+        >
+      ) => {
+        if (event.data.type === 'progress') {
+          setBenchmarkProgress({ completed: event.data.completed, total: event.data.total });
+        } else if (event.data.type === 'done') {
+          setBenchmarkReport(event.data.report);
+          setBenchmarkRunning(false);
+          setBenchmarkProgress(null);
+          worker.terminate();
+          if (workerRef.current === worker) workerRef.current = null;
+        }
+      };
+      worker.onerror = () => {
+        worker.terminate();
+        if (workerRef.current === worker) workerRef.current = null;
+        const report = runHeadlessBenchmark(snapshotRef.current!, weatherRef.current, 30);
+        setBenchmarkReport(report);
+        setBenchmarkRunning(false);
+        setBenchmarkProgress(null);
+      };
+      worker.postMessage({
+        snapshot: snapshotRef.current,
+        weather: weatherRef.current,
+        runCount: 30,
+      });
+      return;
+    }
+
     window.setTimeout(() => {
       try {
         const report = runHeadlessBenchmark(snapshotRef.current!, weatherRef.current, 30);
         setBenchmarkReport(report);
-        setActiveTab('benchmark');
       } finally {
         setBenchmarkRunning(false);
+        setBenchmarkProgress(null);
       }
     }, 20);
+  }, [benchmarkRunning]);
+
+  useEffect(() => {
+    return () => {
+      workerRef.current?.terminate();
+    };
   }, []);
 
   // Main simulation tick + real-time 20 s Commander queue countdown + Auto-Play orchestration
@@ -317,6 +371,10 @@ export function App() {
     setSimState((prev) => clearActiveFloods(prev));
   };
 
+  const handleGpsDropout = () => {
+    setSimState((prev) => triggerGpsDropout(prev));
+  };
+
   const handleCommanderResolve = (requestId: string, action: CommanderResolution) => {
     setSimState((prev) => resolveCommanderRequest(prev, requestId, action, false));
   };
@@ -352,6 +410,7 @@ export function App() {
         injectFloodOpen={injectFloodOpen}
         autoPlayActive={autoPlayActive}
         benchmarkRunning={benchmarkRunning}
+        benchmarkProgress={benchmarkProgress}
         onStartPause={handleStartPause}
         onReset={handleReset}
         onSpeedChange={handleSpeedChange}
@@ -360,6 +419,7 @@ export function App() {
           setRateLimited(false);
         }}
         onToggleInjectFlood={() => setInjectFloodOpen((v) => !v)}
+        onGpsDropout={handleGpsDropout}
         onRunBenchmark={executeBenchmark}
         onToggleAutoPlay={handleToggleAutoPlay}
       />
@@ -400,6 +460,7 @@ export function App() {
               lastIntakeNotice={lastIntakeNotice}
               benchmarkReport={benchmarkReport}
               benchmarkRunning={benchmarkRunning}
+              benchmarkProgress={benchmarkProgress}
               onRunBenchmark={executeBenchmark}
               activeTab={activeTab}
               onTabChange={setActiveTab}

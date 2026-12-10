@@ -41,6 +41,18 @@ export function computeTripCost(
   return etaMinutes + riskPenaltyMinutes - LAMBDA * siteValue;
 }
 
+export function computeDataFreshness(
+  simTimeSec: number,
+  lastWeatherPollSimSec: number,
+  lastGpsReportSimSec: number
+): number {
+  const weatherAgeMin = Math.max(0, (simTimeSec - lastWeatherPollSimSec) / 60);
+  const gpsAgeMin = Math.max(0, (simTimeSec - lastGpsReportSimSec) / 60);
+  const weatherFreshness = Math.max(0, 1 - weatherAgeMin / 60);
+  const gpsFreshness = Math.max(0, 1 - gpsAgeMin / 60);
+  return Number(Math.min(weatherFreshness, gpsFreshness).toFixed(3));
+}
+
 export function computeConfidence(params: {
   bestCost: number;
   secondBestCost: number | null;

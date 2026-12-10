@@ -93,6 +93,8 @@ export interface Truck {
   activeLeg: TruckLeg | null;
   loadingRemainingSec: number;
   deliveriesCompleted: number;
+  lastGpsReportSimSec: number;
+  gpsDropoutUntilSimSec: number;
 }
 
 export interface ReliefOrder {
@@ -300,8 +302,11 @@ export interface SimulationState {
   rejectedCooldowns: string[];
   weatherReadings: WeatherHazardReading[];
   weatherSourceLabel: string;
+  lastWeatherPollSimSec: number;
   lastUpdateSimSec: number;
   autonomousDispatches: number;
   totalDispatches: number;
   totalReplans: number;
+  floodDelayMinutes: number;
+  trucksCaughtInFlood: number;
 }
