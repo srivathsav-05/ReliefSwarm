@@ -1,5 +1,9 @@
 import * as turf from '@turf/turf';
-import { AUTONOMY_CONFIDENCE_THRESHOLD, LOADING_DURATION_SIM_SEC } from '../../config/weights';
+import {
+  AUTONOMY_CONFIDENCE_THRESHOLD,
+  COMMANDER_TIMEOUT_WALL_SEC,
+  LOADING_DURATION_SIM_SEC,
+} from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -328,7 +332,7 @@ export function finalizeTruckDispatch(params: {
   commanderQueue.push({
     id: `cmd_disp_${item.truck.id}_${Math.round(nextSimTime)}_${commanderQueue.length + 1}`,
     createdAtSimSec: nextSimTime,
-    remainingWallSec: 20,
+    remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
     truckId: item.truck.id,
     truckName: item.truck.name,
     reason,

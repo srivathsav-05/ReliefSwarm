@@ -1,4 +1,5 @@
 import { SCENARIO_REQUESTS } from '../../data/vijayawada';
+import { DECISIONS_MAX_ENTRIES, FEED_MAX_ENTRIES } from '../../config/weights';
 import type {
   AgentFeedEntry,
   GeminiCacheSnapshot,
@@ -123,8 +124,8 @@ export function stepSimulation(
     rejectedCooldowns,
     weatherReadings,
     lastWeatherPollSimSec,
-    decisions: [...newDecisions.reverse(), ...prevState.decisions].slice(0, 40),
-    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
+    decisions: [...newDecisions.reverse(), ...prevState.decisions].slice(0, DECISIONS_MAX_ENTRIES),
+    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, FEED_MAX_ENTRIES),
     lastUpdateSimSec: nextSimTime,
     autonomousDispatches: prevState.autonomousDispatches + autonomousDelta,
     totalDispatches: prevState.totalDispatches + dispatchesDelta,

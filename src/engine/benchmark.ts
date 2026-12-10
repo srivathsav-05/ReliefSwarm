@@ -745,6 +745,7 @@ function runBaselineVariation(
   );
 }
 
+/** Runs the 30-variation headless benchmark comparing Normal, Greedy, and ReliefSwarm. */
 export function runHeadlessBenchmark(
   snapshot: RouteSnapshot,
   weather: WeatherSnapshot | null,

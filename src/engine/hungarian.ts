@@ -10,6 +10,7 @@ export interface HungarianAssignment {
   cost: number;
 }
 
+/** Solves minimum-cost bipartite matching in O(n^3) over finite-cost matrix entries. */
 export function solveHungarian(costMatrix: number[][]): HungarianAssignment[] {
   const numRows = costMatrix.length;
   if (numRows === 0) return [];

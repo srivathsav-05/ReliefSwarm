@@ -1,3 +1,4 @@
+import { DECISIONS_MAX_ENTRIES, FEED_MAX_ENTRIES } from '../../config/weights';
 import type { AgentFeedEntry, CommanderResolution, SimulationState } from '../../types/domain';
 import { makePairKey } from '../routeLookup';
 import { cloneSupplier, cloneTruck } from './state';
@@ -188,8 +189,8 @@ export function resolveCommanderRequest(
     trucks,
     suppliers,
     orders,
-    decisions: newDecisions.slice(0, 40),
-    feed: newFeed.slice(0, 100),
+    decisions: newDecisions.slice(0, DECISIONS_MAX_ENTRIES),
+    feed: newFeed.slice(0, FEED_MAX_ENTRIES),
     totalDispatches,
     totalReplans,
     floodDelayMinutes,

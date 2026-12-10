@@ -1,3 +1,4 @@
+import { MAX_MULTI_STOP_EXTRA, MULTI_STOP_MIN_UNITS } from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -229,7 +230,7 @@ export function planIdleTruckDispatches(params: {
 
   for (const item of assignedTrucks) {
     let guard = 0;
-    while (item.remainingCap >= 20 && guard < 2) {
+    while (item.remainingCap >= MULTI_STOP_MIN_UNITS && guard < MAX_MULTI_STOP_EXTRA) {
       guard += 1;
       let bestExtra: {
         orderIdx: number;
@@ -250,8 +251,8 @@ export function planIdleTruckDispatches(params: {
         );
         const avail = item.supplier.stock[ord.item];
         if (
-          unreserved < 20 ||
-          avail < 20 ||
+          unreserved < MULTI_STOP_MIN_UNITS ||
+          avail < MULTI_STOP_MIN_UNITS ||
           !hasCachedRoute(snapshot, item.lastSiteId, ord.siteId)
         ) {
           continue;
@@ -275,7 +276,7 @@ export function planIdleTruckDispatches(params: {
         const incrementalCost = computeTripCost(etaMin, leg.hazard.riskPenaltyMinutes, sv);
         if (incrementalCost < 0 && (!bestExtra || incrementalCost < bestExtra.cost)) {
           const qty = Math.min(unreserved, item.remainingCap, avail);
-          if (qty >= 20) {
+          if (qty >= MULTI_STOP_MIN_UNITS) {
             bestExtra = {
               orderIdx,
               order: ord,

@@ -1,4 +1,8 @@
-import { AUTONOMY_CONFIDENCE_THRESHOLD } from '../../config/weights';
+import {
+  AUTONOMY_CONFIDENCE_THRESHOLD,
+  COMMANDER_TIMEOUT_WALL_SEC,
+  FEED_MAX_ENTRIES,
+} from '../../config/weights';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -181,7 +185,7 @@ export function applyInjectedFlood(
       commanderQueue.push({
         id: `cmd_reroute_${truck.id}_${Math.round(prevState.simTimeSec)}_${commanderQueue.length + 1}`,
         createdAtSimSec: prevState.simTimeSec,
-        remainingWallSec: 20,
+        remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
         truckId: truck.id,
         truckName: truck.name,
         reason: `Route ${leg.routeKey} blocked by ${flood.name}`,
@@ -284,7 +288,7 @@ export function applyInjectedFlood(
       commanderQueue.push({
         id: `cmd_reroute_${truck.id}_${Math.round(prevState.simTimeSec)}_${commanderQueue.length + 1}`,
         createdAtSimSec: prevState.simTimeSec,
-        remainingWallSec: 20,
+        remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
         truckId: truck.id,
         truckName: truck.name,
         reason: `${truck.name} detour around ${flood.name} needs confirmation`,
@@ -340,6 +344,6 @@ export function applyInjectedFlood(
     rejectedCooldowns: [],
     totalReplans,
     floodDelayMinutes,
-    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, 100),
+    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, FEED_MAX_ENTRIES),
   };
 }

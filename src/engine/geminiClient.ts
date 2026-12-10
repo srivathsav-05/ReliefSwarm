@@ -26,6 +26,7 @@ const SITE_KEYWORDS: Array<{ siteId: string; keywords: string[] }> = [
   { siteId: 'site_patamata', keywords: ['patamata'] },
 ];
 
+/** Matches free-text site names or keywords against known relief sites. */
 export function matchKnownSite(rawText: string, sites: ReliefSite[]): ReliefSite | null {
   const lower = rawText.trim().toLowerCase();
   if (!lower) return null;
@@ -58,6 +59,7 @@ function detectItem(text: string): SupplyItem {
   return 'Water';
 }
 
+/** Deterministically parses a relief request text and computes exact unit quantity. */
 export function parseOrderDeterministic(
   text: string,
   sites: ReliefSite[],
@@ -84,6 +86,7 @@ export function parseOrderDeterministic(
   };
 }
 
+/** Validates structured Gemini intake JSON fields without trusting model-invented numbers. */
 export function validateGeminiIntakePayload(
   raw: unknown,
   sites: ReliefSite[]
@@ -123,6 +126,7 @@ export function validateGeminiIntakePayload(
   };
 }
 
+/** Verifies every numeric token in an AI-generated why sentence exists in engine inputs. */
 export function validateWhySentence(sentence: string, allowedNumbers: number[]): boolean {
   const trimmed = sentence.trim();
   if (!trimmed || trimmed.includes('\u2014')) return false;
@@ -138,6 +142,7 @@ export function validateWhySentence(sentence: string, allowedNumbers: number[]):
   return true;
 }
 
+/** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser. */
 export async function parseReliefNeedInput(params: {
   text: string;
   sites: ReliefSite[];
@@ -221,6 +226,7 @@ export async function parseReliefNeedInput(params: {
   return fromCache() ?? parseOrderDeterministic(text, sites, 'parser');
 }
 
+/** Returns a validated cached AI explanation or deterministic template why-sentence. */
 export function getCachedOrTemplateWhy(params: {
   truckName: string;
   chosen: DecisionAlternative;
@@ -268,6 +274,7 @@ export interface PhotoHazardResult {
   source: 'gemini' | 'cached_fallback';
 }
 
+/** Analyzes an uploaded road photo for flooding via Gemini Vision or offline fallback. */
 export async function analyzeFloodPhotoInput(params: {
   base64Data: string;
   mimeType: string;
@@ -325,6 +332,7 @@ export async function analyzeFloodPhotoInput(params: {
   };
 }
 
+/** Transcribes and parses a multilingual voice relief request via Gemini or offline fallback. */
 export async function parseVoiceOrderInput(params: {
   base64Data: string;
   mimeType: string;

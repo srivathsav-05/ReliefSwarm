@@ -9,15 +9,18 @@ import {
 } from '../config/weights';
 import type { ConfidenceBreakdown, SiteTier, SupplyItem } from '../types/domain';
 
+/** Clamps a numeric value into [0, 1]. */
 export function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+/** Computes time-based urgency in [0.5, 1.0] over URGENCY_MAX_WAIT_MIN. */
 export function computeUrgency(waitingMinutes: number): number {
   const normalizedWait = clamp01(Math.max(0, waitingMinutes) / URGENCY_MAX_WAIT_MIN);
   return 0.5 + 0.5 * normalizedWait;
 }
 
+/** Computes priority weight siteValue in [0, 1] without fill-ratio penalty. */
 export function computeSiteValue(
   tier: SiteTier,
   vulnerable: boolean,
@@ -34,6 +37,7 @@ export function computeSiteValue(
   return clamp01(tierWeight * urgency * vulnerableMultiplier * itemCriticality);
 }
 
+/** Computes deterministic trip cost: ETA + riskPenalty - LAMBDA * siteValue. */
 export function computeTripCost(
   etaMinutes: number,
   riskPenaltyMinutes: number,
@@ -42,6 +46,7 @@ export function computeTripCost(
   return etaMinutes + riskPenaltyMinutes - LAMBDA * siteValue;
 }
 
+/** Computes telemetry freshness in [0, 1] from weather poll and truck GPS ages. */
 export function computeDataFreshness(
   simTimeSec: number,
   lastWeatherPollSimSec: number,
@@ -54,6 +59,7 @@ export function computeDataFreshness(
   return Number(Math.min(weatherFreshness, gpsFreshness).toFixed(3));
 }
 
+/** Computes weighted dispatch confidence breakdown in [0, 1]. */
 export function computeConfidence(params: {
   bestCost: number;
   secondBestCost: number | null;

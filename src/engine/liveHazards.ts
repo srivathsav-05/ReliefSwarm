@@ -20,6 +20,7 @@ export interface LiveHazardsFeed {
   summaryText: string;
 }
 
+/** Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS alerts with fallback. */
 export async function fetchLiveHazardsFeed(params: {
   points: Array<{ id: string; name: string; lat: number; lng: number }>;
   centerLat: number;

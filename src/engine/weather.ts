@@ -71,6 +71,7 @@ function getCachedFloodGeom(flood: ActiveFlood) {
   return cached;
 }
 
+/** Maps hourly rainfall intensity (mm/h) to normalized weather risk in [0, 1]. */
 export function rainMmToRisk(mmPerHour: number): number {
   if (mmPerHour <= 0) return 0;
   if (mmPerHour < 2) {
@@ -82,6 +83,7 @@ export function rainMmToRisk(mmPerHour: number): number {
   return Number(Math.min(1, 0.75 + 0.25 * Math.min(1, (mmPerHour - 10) / 15)).toFixed(3));
 }
 
+/** Returns rainfall hazard readings for all weather sample points at simTimeSec. */
 export function getWeatherReadingsAtSimTime(
   snapshot: WeatherSnapshot | null,
   simTimeSec: number
@@ -102,6 +104,7 @@ export function getWeatherReadingsAtSimTime(
   });
 }
 
+/** Fetches current Open-Meteo rainfall readings for all sample points when online. */
 export async function fetchLiveWeatherReadings(
   samplePoints: Array<{ id: string; name: string; lat: number; lng: number }>
 ): Promise<WeatherHazardReading[]> {
@@ -142,6 +145,7 @@ export interface RouteHazardAssessment {
   riskPenaltyMinutes: number;
 }
 
+/** Evaluates active flood intersections, clearance distance, and rainfall risk along a route. */
 export function evaluateRouteHazards(
   geometry: LngLat[],
   activeFloods: ActiveFlood[],

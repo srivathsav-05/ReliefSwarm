@@ -1,4 +1,5 @@
 import * as turf from '@turf/turf';
+import { FLOOD_POLYGON_MAX_RADIUS_KM } from '../config/weights';
 import type {
   ActiveFlood,
   LngLat,
@@ -9,8 +10,7 @@ import type {
 } from '../types/domain';
 import { evaluateRouteHazards } from './weather';
 
-const MAX_DRAWN_FLOOD_RADIUS_KM = 1.6;
-
+/** Clamps a user-drawn flood polygon ring to FLOOD_POLYGON_MAX_RADIUS_KM around its centroid. */
 export function clampFloodPolygon(rawRing: LngLat[]): { polygon: LngLat[]; clamped: boolean } {
   const closed =
     rawRing.length >= 3 &&
@@ -29,10 +29,10 @@ export function clampFloodPolygon(rawRing: LngLat[]): { polygon: LngLat[]; clamp
 
   const adjusted: LngLat[] = closed.map((pt) => {
     const dKm = turf.distance(center, turf.point(pt), { units: 'kilometers' });
-    if (dKm <= MAX_DRAWN_FLOOD_RADIUS_KM) return pt;
+    if (dKm <= FLOOD_POLYGON_MAX_RADIUS_KM) return pt;
     clamped = true;
     const bearing = turf.bearing(center, turf.point(pt));
-    const moved = turf.destination(center, MAX_DRAWN_FLOOD_RADIUS_KM, bearing, {
+    const moved = turf.destination(center, FLOOD_POLYGON_MAX_RADIUS_KM, bearing, {
       units: 'kilometers',
     });
     return moved.geometry.coordinates as LngLat;
@@ -53,6 +53,7 @@ export interface OfflineRerouteOutcome {
   backtrackPenaltySec: number;
 }
 
+/** Resolves an offline flood detour from cached floodVariants or alternative routes. */
 export function resolveOfflineFloodReroute(params: {
   truck: Truck;
   leg: TruckLeg;
@@ -147,6 +148,7 @@ export function resolveOfflineFloodReroute(params: {
   };
 }
 
+/** Requests a live flood-avoiding detour from the /api/ors proxy with rate-limit handling. */
 export async function resolveOnlineFloodReroute(params: {
   truck: Truck;
   destCoords: { lat: number; lng: number };

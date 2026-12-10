@@ -1,10 +1,12 @@
 import * as turf from '@turf/turf';
 import type { LngLat, RouteOption, RouteSnapshot } from '../types/domain';
 
+/** Builds a directional cache key for an origin-destination pair. */
 export function makePairKey(fromId: string, toId: string): string {
   return `${fromId}->${toId}`;
 }
 
+/** Returns true if the route snapshot contains cached geometry for fromId->toId. */
 export function hasCachedRoute(
   snapshot: RouteSnapshot | null,
   fromId: string,
@@ -15,6 +17,7 @@ export function hasCachedRoute(
   return Array.isArray(list) && list.length > 0;
 }
 
+/** Retrieves a cached route option or computes a fallback only when snapshot is null. */
 export function getRouteOption(
   snapshot: RouteSnapshot | null,
   fromId: string,
@@ -60,6 +63,7 @@ export function getRouteOption(
   };
 }
 
+/** Interpolates a lat/lng position along a polyline geometry for progress in [0, 1]. */
 export function interpolateAlongGeometry(
   geometry: LngLat[],
   progress01: number
