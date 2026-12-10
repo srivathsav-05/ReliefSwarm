@@ -10,7 +10,7 @@ import { useAutoPlay } from './hooks/useAutoPlay';
 import { useBenchmarkWorker } from './hooks/useBenchmarkWorker';
 import { useCommander } from './hooks/useCommander';
 import { useIntake } from './hooks/useIntake';
-import { useLiveHazards } from './hooks/useLiveHazards';
+import { useLiveAutoRefresh, useLiveHazards } from './hooks/useLiveHazards';
 import { useScenario } from './hooks/useScenario';
 import { useSimulationLoop } from './hooks/useSimulationLoop';
 import type { ScenarioPack, WeatherHazardReading } from './types/domain';
@@ -151,6 +151,13 @@ function useAppOrchestration() {
     activeScenarioRef.current = scenario.activeScenario;
   }, [scenario.activeScenario, activeScenarioRef]);
 
+  const liveNextUpdateSec = useLiveAutoRefresh(
+    scenario.scenarioChoice === 'live-andhra',
+    live.liveRefreshing,
+    live.liveFeed?.fetchedAt,
+    () => void scenario.handleRefreshLive()
+  );
+
   const handleToggleAutoPlay = () => {
     if (loop.routesStatus !== 'ready') return;
     if (autoPlay.autoPlayActive) return autoPlay.stopAutoPlay();
@@ -165,7 +172,7 @@ function useAppOrchestration() {
     );
   };
 
-  return { ...core, commander, intake, scenario, handleToggleAutoPlay };
+  return { ...core, commander, intake, scenario, liveNextUpdateSec, handleToggleAutoPlay };
 }
 
 function buildTopBarProps(app: ReturnType<typeof useAppOrchestration>) {
@@ -244,6 +251,7 @@ export function App() {
         commander={app.commander}
         benchmark={app.benchmark}
         autoPlay={app.autoPlay}
+        liveNextUpdateSec={app.liveNextUpdateSec}
       />
       <CommanderDock
         queue={app.loop.simState.commanderQueue}

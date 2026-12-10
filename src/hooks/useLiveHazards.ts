@@ -3,6 +3,42 @@ import { fetchLiveHazardsFeed, type LiveHazardsFeed } from '../engine/liveHazard
 import { fetchLiveWeatherReadings } from '../engine/weather';
 import type { WeatherHazardReading, WeatherSnapshot } from '../types/domain';
 
+export const LIVE_REFRESH_INTERVAL_SEC = 300;
+
+/** Auto-refreshes Live hazards every 5 minutes and pauses countdown while the tab is hidden. */
+export function useLiveAutoRefresh(
+  isLiveMode: boolean,
+  refreshing: boolean,
+  lastFetchedAt: string | null | undefined,
+  onRefresh: () => void
+): number | null {
+  const resetKey = lastFetchedAt ?? 'init';
+  const [countdown, setCountdown] = useState<{ key: string; sec: number }>({
+    key: resetKey,
+    sec: LIVE_REFRESH_INTERVAL_SEC,
+  });
+
+  useEffect(() => {
+    if (!isLiveMode) return;
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (refreshing) return;
+      setCountdown((prev) => {
+        const cur = prev.key === resetKey ? prev.sec : LIVE_REFRESH_INTERVAL_SEC;
+        if (cur <= 1) {
+          onRefresh();
+          return { key: resetKey, sec: LIVE_REFRESH_INTERVAL_SEC };
+        }
+        return { key: resetKey, sec: cur - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isLiveMode, refreshing, resetKey, onRefresh]);
+
+  if (!isLiveMode) return null;
+  return countdown.key === resetKey ? countdown.sec : LIVE_REFRESH_INTERVAL_SEC;
+}
+
 export function useLiveHazards(params: {
   onlineMode: boolean;
   liveWeatherEnabled: boolean;

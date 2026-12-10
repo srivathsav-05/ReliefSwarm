@@ -25,6 +25,7 @@ interface AppWorkspaceProps {
   commander: ReturnType<typeof useCommander>;
   benchmark: ReturnType<typeof useBenchmarkWorker>;
   autoPlay: ReturnType<typeof useAutoPlay>;
+  liveNextUpdateSec?: number | null;
 }
 
 function buildMapProps(props: AppWorkspaceProps) {
@@ -108,6 +109,7 @@ function buildPanelProps(props: AppWorkspaceProps) {
     liveStatusText: live.liveStatusText,
     liveFeed: isLiveMode ? live.liveFeed : null,
     liveRefreshing: live.liveRefreshing,
+    liveNextUpdateSec: isLiveMode ? (props.liveNextUpdateSec ?? null) : null,
     onRefreshLive: () => void scenario.handleRefreshLive(),
     selectedGdacsId: scenario.selectedGdacsId,
     onSelectGdacsEvent: (ev: { id: string }) => scenario.setSelectedGdacsId(ev.id),

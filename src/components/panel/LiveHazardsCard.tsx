@@ -5,8 +5,16 @@ interface LiveHazardsCardProps {
   feed: LiveHazardsFeed | null;
   refreshing: boolean;
   onRefresh: () => void;
+  nextUpdateSec?: number | null;
   selectedEventId?: string | null;
   onSelectEvent?: (ev: LiveGdacsAlert) => void;
+}
+
+function formatCountdown(sec: number): string {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const s = String(clamped % 60).padStart(2, '0');
+  return `${m}:${s}`;
 }
 
 export function isNearAndhraPradesh(lat: number, lng: number, country: string): boolean {
@@ -200,6 +208,7 @@ export function LiveHazardsCard({
   feed,
   refreshing,
   onRefresh,
+  nextUpdateSec = null,
   selectedEventId = null,
   onSelectEvent,
 }: LiveHazardsCardProps) {
@@ -219,6 +228,7 @@ export function LiveHazardsCard({
         <div className="flex items-center gap-2">
           <span className="font-mono text-[10px] text-on-surface-muted">
             Fetched {formatFetchedTime(feed.fetchedAt)}
+            {nextUpdateSec !== null ? ` | Next update in ${formatCountdown(nextUpdateSec)}` : ''}
           </span>
           <button
             type="button"

@@ -263,10 +263,12 @@ describe('LiveHazardsCard accessibility', () => {
           summaryText: 'Live: rain peak 2.5 mm/h, GloFAS unavailable, 1 GDACS alerts.',
         }}
         refreshing={false}
+        nextUpdateSec={299}
         onRefresh={noop}
       />
     );
     await expectNoAxeViolations(container);
+    expect(container.textContent).toContain('Next update in 4:59');
     expect(container.textContent).toContain('unavailable (GloFAS discharge: HTTP 503)');
     expect(container.textContent).toContain('No active alerts in Andhra Pradesh');
     expect(container.textContent).toContain('Bay Flood Watch');

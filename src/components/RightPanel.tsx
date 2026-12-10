@@ -41,6 +41,7 @@ interface RightPanelProps {
   liveStatusText?: string | null;
   liveFeed?: LiveHazardsFeed | null;
   liveRefreshing?: boolean;
+  liveNextUpdateSec?: number | null;
   onRefreshLive?: () => void;
   selectedGdacsId?: string | null;
   onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
@@ -84,6 +85,7 @@ function RightPanelBody(props: RightPanelProps) {
               feed={liveFeed}
               refreshing={liveRefreshing}
               onRefresh={onRefreshLive}
+              nextUpdateSec={props.liveNextUpdateSec}
               selectedEventId={selectedGdacsId}
               onSelectEvent={onSelectGdacsEvent}
             />
