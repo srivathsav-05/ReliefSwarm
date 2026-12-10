@@ -1,0 +1,115 @@
+import { TIER_WEIGHTS } from '../../config/weights';
+import type { ReliefOrder } from '../../types/domain';
+import type {
+  BenchmarkPolicy,
+  MetricStats,
+  PolicyBenchmarkSummary,
+  SingleRunResult,
+} from './types';
+
+/** Summarizes numeric run values into mean, min, and max rounded to 1 decimal place. */
+export function summarize(values: number[]): MetricStats {
+  if (values.length === 0) return { mean: 0, min: 0, max: 0 };
+  let sum = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of values) {
+    sum += v;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return {
+    mean: Number((sum / values.length).toFixed(1)),
+    min: Number(min.toFixed(1)),
+    max: Number(max.toFixed(1)),
+  };
+}
+
+/** Computes all single-run benchmark metrics from final orders and dispatch counters. */
+export function computeRunMetrics(
+  orders: ReliefOrder[],
+  totalReplans: number,
+  wastedTrips: number,
+  floodDelayMinutes: number,
+  trucksCaughtInFlood: number,
+  autonomousDispatches: number,
+  totalDispatches: number
+): SingleRunResult {
+  let weightedDelivered = 0;
+  let weightedTotal = 0;
+  let fulfilledCount = 0;
+  let firstHospitalOrderAt: number | null = null;
+  let firstHospitalDeliveryAt: number | null = null;
+  const deliveryDurationsMin: number[] = [];
+
+  for (const o of orders) {
+    const w = TIER_WEIGHTS[o.siteTier];
+    weightedDelivered += Math.min(o.fulfilledQuantity, o.quantity) * w;
+    weightedTotal += o.quantity * w;
+    if (o.status === 'delivered') fulfilledCount += 1;
+    if (o.siteTier === 'Hospital') {
+      if (firstHospitalOrderAt === null || o.createdAtSimSec < firstHospitalOrderAt) {
+        firstHospitalOrderAt = o.createdAtSimSec;
+      }
+      if (
+        o.deliveredAtSimSec !== null &&
+        (firstHospitalDeliveryAt === null || o.deliveredAtSimSec < firstHospitalDeliveryAt)
+      ) {
+        firstHospitalDeliveryAt = o.deliveredAtSimSec;
+      }
+    }
+    if (o.deliveredAtSimSec !== null) {
+      deliveryDurationsMin.push((o.deliveredAtSimSec - o.createdAtSimSec) / 60);
+    }
+  }
+
+  return {
+    priorityWeightedDeliveredPct:
+      weightedTotal > 0 ? Number(((weightedDelivered / weightedTotal) * 100).toFixed(1)) : 0,
+    requestsFulfilledPct:
+      orders.length > 0 ? Number(((fulfilledCount / orders.length) * 100).toFixed(1)) : 0,
+    hospitalTimeToFirstAidMin:
+      firstHospitalOrderAt !== null && firstHospitalDeliveryAt !== null
+        ? Number(((firstHospitalDeliveryAt - firstHospitalOrderAt) / 60).toFixed(1))
+        : 90.0,
+    avgDeliveryTimeMin:
+      deliveryDurationsMin.length > 0
+        ? Number(
+            (deliveryDurationsMin.reduce((a, b) => a + b, 0) / deliveryDurationsMin.length).toFixed(
+              1
+            )
+          )
+        : 90.0,
+    totalReplans,
+    wastedTrips,
+    floodDelayMinutes: Number(floodDelayMinutes.toFixed(1)),
+    trucksCaughtInFlood,
+    autonomyPct:
+      totalDispatches > 0
+        ? Number(((autonomousDispatches / totalDispatches) * 100).toFixed(1))
+        : 100,
+  };
+}
+
+/** Aggregates a list of SingleRunResult entries into a PolicyBenchmarkSummary. */
+export function buildPolicySummary(
+  policy: BenchmarkPolicy,
+  label: string,
+  runs: SingleRunResult[],
+  includeAutonomy: boolean
+): PolicyBenchmarkSummary {
+  return {
+    policy,
+    label,
+    priorityWeightedDeliveredPct: summarize(runs.map((r) => r.priorityWeightedDeliveredPct)),
+    requestsFulfilledPct: summarize(runs.map((r) => r.requestsFulfilledPct)),
+    hospitalTimeToFirstAidMin: summarize(runs.map((r) => r.hospitalTimeToFirstAidMin)),
+    avgDeliveryTimeMin: summarize(runs.map((r) => r.avgDeliveryTimeMin)),
+    totalReplans: summarize(runs.map((r) => r.totalReplans)),
+    wastedTrips: summarize(runs.map((r) => r.wastedTrips)),
+    floodDelayMinutes: summarize(runs.map((r) => r.floodDelayMinutes)),
+    trucksCaughtInFlood: summarize(runs.map((r) => r.trucksCaughtInFlood)),
+    autonomyPct: includeAutonomy ? summarize(runs.map((r) => r.autonomyPct)) : null,
+    runAutonomies: includeAutonomy ? runs.map((r) => r.autonomyPct) : [],
+  };
+}

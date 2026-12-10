@@ -1,0 +1,101 @@
+import { computeDemandQuantity } from '../../config/demand';
+import type { GeminiParsedOrder, ReliefSite, SupplyItem } from '../../types/domain';
+import { matchKnownSite } from './text';
+
+export type VoiceOrderResult =
+  | { ok: true; transcript: string; parsed: GeminiParsedOrder }
+  | { ok: false; message: string; transcript?: string };
+
+const VALID_ITEMS = new Set<SupplyItem>(['Water', 'Medkits', 'Food', 'Blankets']);
+
+function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): VoiceOrderResult {
+  const transcript =
+    typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
+      ? obj.transcript.trim().replace(/\u2014/g, '-')
+      : '';
+  const matchedSite = typeof obj.site === 'string' ? matchKnownSite(obj.site, sites) : null;
+  const validItem = VALID_ITEMS.has(obj.item as SupplyItem) ? (obj.item as SupplyItem) : null;
+  const peopleCount =
+    typeof obj.people === 'number' && Number.isFinite(obj.people) && obj.people > 0
+      ? Math.round(obj.people)
+      : null;
+
+  if (!matchedSite) {
+    return {
+      ok: false,
+      transcript: transcript || undefined,
+      message: transcript
+        ? `Could not match a site; transcript: '${transcript}'. Edit and add it as text?`
+        : 'Could not match a site from voice recording. Edit and add it as text?',
+    };
+  }
+  if (!validItem || peopleCount === null || typeof obj.urgent !== 'boolean') {
+    return {
+      ok: false,
+      transcript: transcript || undefined,
+      message: transcript
+        ? `Incomplete voice request; transcript: '${transcript}'. Edit and add it as text?`
+        : 'Could not extract item or people count from voice recording.',
+    };
+  }
+
+  const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
+  return {
+    ok: true,
+    transcript: finalTranscript,
+    parsed: {
+      siteId: matchedSite.id,
+      siteName: matchedSite.name,
+      item: validItem,
+      peopleCount,
+      quantity: computeDemandQuantity(validItem, peopleCount, obj.urgent),
+      urgent: obj.urgent,
+      note: `Voice (${finalTranscript})`,
+      source: 'gemini',
+    },
+  };
+}
+
+/** Transcribes and parses a multilingual voice relief request via Gemini; never fabricates an order on failure. */
+export async function parseVoiceOrderInput(params: {
+  base64Data: string;
+  mimeType: string;
+  sites: ReliefSite[];
+  onlineMode: boolean;
+  onRateLimit: () => void;
+}): Promise<VoiceOrderResult> {
+  const { base64Data, mimeType, sites, onlineMode, onRateLimit } = params;
+  if (!onlineMode) return { ok: false, message: 'Voice needs Online mode' };
+  if (base64Data.length === 0) return { ok: false, message: 'Recording empty; no order added' };
+
+  try {
+    const res = await fetch('/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: 'voice_intake',
+        prompt: 'Transcribe and translate this relief voice request (Telugu/Hindi/English).',
+        context: { validSites: sites.map((s) => s.name) },
+        media: { mimeType, data: base64Data },
+      }),
+    });
+    if (res.status === 429) {
+      onRateLimit();
+      return { ok: false, message: 'Online limit reached; type your request instead' };
+    }
+    if (!res.ok) {
+      return { ok: false, message: 'Voice transcription failed; type your request instead' };
+    }
+    const data = (await res.json()) as { text?: string };
+    const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      return {
+        ok: false,
+        message: 'Could not understand voice recording; type your request instead',
+      };
+    }
+    return validateVoiceJson(JSON.parse(jsonMatch[0]) as Record<string, unknown>, sites);
+  } catch {
+    return { ok: false, message: 'Voice transcription failed; type your request instead' };
+  }
+}

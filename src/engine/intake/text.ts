@@ -1,0 +1,211 @@
+import { computeDemandQuantity } from '../../config/demand';
+import type {
+  GeminiCacheSnapshot,
+  GeminiParsedOrder,
+  ReliefSite,
+  SupplyItem,
+} from '../../types/domain';
+
+function normalizeKey(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+const SITE_KEYWORDS: Array<{ siteId: string; keywords: string[] }> = [
+  { siteId: 'site_ggh', keywords: ['ggh', 'general hospital', 'government hospital'] },
+  { siteId: 'site_siddhartha', keywords: ['siddhartha', 'gunadala'] },
+  { siteId: 'site_singhnagar', keywords: ['singh nagar', 'ajit singh', 'singhnagar'] },
+  { siteId: 'site_payakapuram', keywords: ['payakapuram'] },
+  { siteId: 'site_bhavanipuram', keywords: ['bhavanipuram'] },
+  { siteId: 'site_krishnalanka', keywords: ['krishnalanka', 'krishna lanka'] },
+  { siteId: 'site_nunna', keywords: ['nunna'] },
+  { siteId: 'site_jakkapudi', keywords: ['jakkapudi'] },
+  { siteId: 'site_ramavarappadu', keywords: ['ramavarappadu'] },
+  { siteId: 'site_kanuru', keywords: ['kanuru'] },
+  { siteId: 'site_benz', keywords: ['benz circle', 'benz'] },
+  { siteId: 'site_patamata', keywords: ['patamata'] },
+];
+
+/** Matches free-text site names or keywords against known relief sites. */
+export function matchKnownSite(rawText: string, sites: ReliefSite[]): ReliefSite | null {
+  const lower = rawText.trim().toLowerCase();
+  if (!lower) return null;
+
+  for (const s of sites) {
+    if (s.name.toLowerCase() === lower || lower.includes(s.name.toLowerCase())) {
+      return s;
+    }
+  }
+  for (const entry of SITE_KEYWORDS) {
+    if (entry.keywords.some((kw) => lower.includes(kw))) {
+      const found = sites.find((s) => s.id === entry.siteId);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function detectItem(text: string): SupplyItem {
+  const lower = text.toLowerCase();
+  if (/\b(medkit|medkits|medical|medicine|trauma|first aid|doctor)\b/.test(lower)) {
+    return 'Medkits';
+  }
+  if (/\b(food|ration|rations|meal|meals|rice|biscuit)\b/.test(lower)) {
+    return 'Food';
+  }
+  if (/\b(blanket|blankets|bedding|sheet|sheets|warm)\b/.test(lower)) {
+    return 'Blankets';
+  }
+  return 'Water';
+}
+
+/** Deterministically parses a relief request text and computes exact unit quantity, or null if no known site matches. */
+export function parseOrderDeterministic(
+  text: string,
+  sites: ReliefSite[],
+  source: 'cache' | 'parser' = 'parser'
+): GeminiParsedOrder | null {
+  const lower = text.toLowerCase();
+  const matchedSite = matchKnownSite(lower, sites);
+  if (!matchedSite) return null;
+  const item = detectItem(lower);
+  const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
+
+  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
+  const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
+  const quantity = computeDemandQuantity(item, peopleCount, urgent);
+
+  return {
+    siteId: matchedSite.id,
+    siteName: matchedSite.name,
+    item,
+    peopleCount,
+    quantity,
+    urgent,
+    note: text.trim(),
+    source,
+  };
+}
+
+const VALID_ITEMS = new Set<SupplyItem>(['Water', 'Medkits', 'Food', 'Blankets']);
+
+/** Validates structured Gemini intake JSON fields without trusting model-invented numbers. */
+export function validateGeminiIntakePayload(
+  raw: unknown,
+  sites: ReliefSite[]
+): { site: ReliefSite; item: SupplyItem; people: number; urgent: boolean } | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.site !== 'string') return null;
+  const site = matchKnownSite(obj.site, sites);
+  if (!site || !VALID_ITEMS.has(obj.item as SupplyItem)) return null;
+
+  const people = obj.people;
+  if (
+    typeof people !== 'number' ||
+    !Number.isFinite(people) ||
+    !Number.isInteger(people) ||
+    people < 1 ||
+    people > 100_000
+  ) {
+    return null;
+  }
+
+  if (typeof obj.urgent !== 'boolean') return null;
+  return { site, item: obj.item as SupplyItem, people, urgent: obj.urgent };
+}
+
+export type ReliefNeedParseResult =
+  { ok: true; order: GeminiParsedOrder } | { ok: false; message: string };
+
+function lookupCachedOrder(
+  key: string,
+  sites: ReliefSite[],
+  geminiCache: GeminiCacheSnapshot | null
+): GeminiParsedOrder | null {
+  const cached = geminiCache?.parsedOrders[key];
+  if (!cached) return null;
+  const site = sites.find((s) => s.id === cached.siteId) ?? matchKnownSite(cached.siteName, sites);
+  if (!site) return null;
+  const peopleCount =
+    typeof cached.peopleCount === 'number' && cached.peopleCount > 0 ? cached.peopleCount : 100;
+  return {
+    ...cached,
+    siteId: site.id,
+    siteName: site.name,
+    peopleCount,
+    quantity: computeDemandQuantity(cached.item, peopleCount, cached.urgent),
+    source: 'cache',
+  };
+}
+
+function buildFallbackOrder(
+  text: string,
+  sites: ReliefSite[],
+  geminiCache: GeminiCacheSnapshot | null
+): ReliefNeedParseResult {
+  const order =
+    lookupCachedOrder(normalizeKey(text), sites, geminiCache) ??
+    parseOrderDeterministic(text, sites, 'parser');
+  if (!order) {
+    return {
+      ok: false,
+      message:
+        'Could not match a known relief site. Include a site name (e.g. Singh Nagar, GGH, Nunna).',
+    };
+  }
+  return { ok: true, order };
+}
+
+/** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser without guessing unknown sites. */
+export async function parseReliefNeedInput(params: {
+  text: string;
+  sites: ReliefSite[];
+  onlineMode: boolean;
+  geminiCache: GeminiCacheSnapshot | null;
+  onRateLimit: () => void;
+}): Promise<ReliefNeedParseResult> {
+  const { text, sites, onlineMode, geminiCache, onRateLimit } = params;
+  if (!onlineMode) return buildFallbackOrder(text, sites, geminiCache);
+
+  try {
+    const res = await fetch('/api/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: 'parse_order',
+        prompt: text,
+        context: { availableSites: sites.map((s) => ({ id: s.id, name: s.name, tier: s.tier })) },
+      }),
+    });
+    if (res.status === 429) {
+      onRateLimit();
+      return buildFallbackOrder(text, sites, geminiCache);
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { text?: string };
+      const match = data.text?.match(/\{[\s\S]*\}/);
+      if (match) {
+        const validated = validateGeminiIntakePayload(JSON.parse(match[0]) as unknown, sites);
+        if (validated) {
+          return {
+            ok: true,
+            order: {
+              siteId: validated.site.id,
+              siteName: validated.site.name,
+              item: validated.item,
+              peopleCount: validated.people,
+              quantity: computeDemandQuantity(validated.item, validated.people, validated.urgent),
+              urgent: validated.urgent,
+              note: text.trim(),
+              source: 'gemini',
+            },
+          };
+        }
+      }
+    }
+  } catch {
+    // Reject invalid Gemini output and fall back to deterministic/cached parser
+  }
+
+  return buildFallbackOrder(text, sites, geminiCache);
+}
