@@ -1,0 +1,51 @@
+import type { SiteTier, SupplyItem } from '../types/domain';
+
+export const LAMBDA = 60;
+
+export const TIER_WEIGHTS: Record<SiteTier, number> = {
+  Hospital: 1.0,
+  Shelter: 0.7,
+  Village: 0.5,
+  Depot: 0.2,
+};
+
+export const VULNERABLE_MULTIPLIER = 1.2;
+
+export const ITEM_CRITICALITY: Record<SiteTier, Record<SupplyItem, number>> = {
+  Hospital: {
+    Medkits: 1.0,
+    Water: 0.9,
+    Food: 0.75,
+    Blankets: 0.6,
+  },
+  Shelter: {
+    Water: 0.95,
+    Medkits: 0.85,
+    Food: 0.85,
+    Blankets: 0.65,
+  },
+  Village: {
+    Water: 0.9,
+    Medkits: 0.8,
+    Food: 0.8,
+    Blankets: 0.55,
+  },
+  Depot: {
+    Medkits: 0.4,
+    Water: 0.4,
+    Food: 0.35,
+    Blankets: 0.3,
+  },
+};
+
+export const CONFIDENCE_WEIGHTS = {
+  margin: 0.40,
+  hazardClearance: 0.25,
+  dataFreshness: 0.20,
+  stockCertainty: 0.15,
+} as const;
+
+export const AUTONOMY_CONFIDENCE_THRESHOLD = 0.75;
+export const HAZARD_CLEARANCE_METERS = 300;
+export const LOADING_DURATION_SIM_SEC = 45;
+export const URGENCY_MAX_WAIT_MIN = 120;

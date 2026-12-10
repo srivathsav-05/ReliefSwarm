@@ -1,0 +1,73 @@
+import {
+  CONFIDENCE_WEIGHTS,
+  ITEM_CRITICALITY,
+  LAMBDA,
+  TIER_WEIGHTS,
+  URGENCY_MAX_WAIT_MIN,
+  VULNERABLE_MULTIPLIER,
+} from '../config/weights';
+import type { ConfidenceBreakdown, SiteTier, SupplyItem } from '../types/domain';
+
+export function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+export function computeUrgency(waitingMinutes: number): number {
+  const normalizedWait = clamp01(Math.max(0, waitingMinutes) / URGENCY_MAX_WAIT_MIN);
+  return 0.5 + 0.5 * normalizedWait;
+}
+
+export function computeSiteValue(
+  tier: SiteTier,
+  vulnerable: boolean,
+  item: SupplyItem,
+  waitingMinutes: number
+): number {
+  const tierWeight = TIER_WEIGHTS[tier];
+  const urgency = computeUrgency(waitingMinutes);
+  const vulnerableMultiplier = vulnerable ? VULNERABLE_MULTIPLIER : 1.0;
+  const itemCriticality = ITEM_CRITICALITY[tier][item];
+
+  // Never multiply by deliverableQty / neededQty: large-need hospitals must not be penalized.
+  return clamp01(tierWeight * urgency * vulnerableMultiplier * itemCriticality);
+}
+
+export function computeTripCost(
+  etaMinutes: number,
+  riskPenaltyMinutes: number,
+  siteValue: number
+): number {
+  return etaMinutes + riskPenaltyMinutes - LAMBDA * siteValue;
+}
+
+export function computeConfidence(params: {
+  bestCost: number;
+  secondBestCost: number | null;
+  hazardClearance: number;
+  dataFreshness: number;
+  stockCertainty: number;
+}): ConfidenceBreakdown {
+  const { bestCost, secondBestCost, hazardClearance, dataFreshness, stockCertainty } = params;
+
+  // Normalized margin between best and second-best option cost on a 10-minute scale.
+  // If no competing option exists, margin is 1.0 (uncontested).
+  const margin =
+    secondBestCost === null
+      ? 1.0
+      : clamp01((secondBestCost - bestCost) / 10);
+
+  const total = clamp01(
+    CONFIDENCE_WEIGHTS.margin * margin +
+      CONFIDENCE_WEIGHTS.hazardClearance * clamp01(hazardClearance) +
+      CONFIDENCE_WEIGHTS.dataFreshness * clamp01(dataFreshness) +
+      CONFIDENCE_WEIGHTS.stockCertainty * clamp01(stockCertainty)
+  );
+
+  return {
+    total,
+    margin,
+    hazardClearance: clamp01(hazardClearance),
+    dataFreshness: clamp01(dataFreshness),
+    stockCertainty: clamp01(stockCertainty),
+  };
+}
