@@ -23,6 +23,10 @@ body,
   font-family: 'Inter', sans-serif;
 }
 
+.leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(92%) saturate(65%);
+}
+
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
   background-color: #111827;
