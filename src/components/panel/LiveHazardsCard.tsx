@@ -1,13 +1,15 @@
 import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
-import type { LiveHazardsFeed } from '../../engine/liveHazards';
+import type { LiveGdacsAlert, LiveHazardsFeed } from '../../engine/liveHazards';
 
 interface LiveHazardsCardProps {
   feed: LiveHazardsFeed | null;
   refreshing: boolean;
   onRefresh: () => void;
+  selectedEventId?: string | null;
+  onSelectEvent?: (ev: LiveGdacsAlert) => void;
 }
 
-function isNearAndhraPradesh(lat: number, lng: number, country: string): boolean {
+export function isNearAndhraPradesh(lat: number, lng: number, country: string): boolean {
   const inApBox = lat >= 12.5 && lat <= 19.2 && lng >= 76.5 && lng <= 84.8;
   return inApBox && country.toLowerCase().includes('india');
 }
@@ -24,7 +26,13 @@ function formatDateRange(fromDate: string, toDate: string): string {
   return `${fromDate} to ${toDate}`;
 }
 
-export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCardProps) {
+export function LiveHazardsCard({
+  feed,
+  refreshing,
+  onRefresh,
+  selectedEventId = null,
+  onSelectEvent,
+}: LiveHazardsCardProps) {
   if (!feed) return null;
 
   const gdacsList = feed.gdacsEvents;
@@ -32,6 +40,11 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
     ? gdacsList.filter((ev) => isNearAndhraPradesh(ev.lat, ev.lng, ev.country))
     : [];
   const activeCount = gdacsList ? gdacsList.filter((ev) => ev.status === 'Active').length : 0;
+  const selectedEvent =
+    gdacsList && selectedEventId ? (gdacsList.find((ev) => ev.id === selectedEventId) ?? null) : null;
+  const selectedOutsideAp =
+    selectedEvent !== null &&
+    !isNearAndhraPradesh(selectedEvent.lat, selectedEvent.lng, selectedEvent.country);
 
   return (
     <section
@@ -130,12 +143,20 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
             <ul className="space-y-1 max-h-[140px] overflow-y-auto pr-0.5">
               {gdacsList.map((ev) => {
                 const range = formatDateRange(ev.fromDate, ev.toDate || ev.date);
+                const isSelected = ev.id === selectedEventId;
                 return (
                   <li
                     key={ev.id}
-                    className="flex items-center justify-between gap-2 border-b border-outline/60 pb-1 last:border-b-0 last:pb-0"
+                    aria-current={isSelected ? 'true' : undefined}
+                    className={`flex items-center justify-between gap-2 border-b border-outline/60 pb-1 last:border-b-0 last:pb-0 rounded-sm px-1 ${
+                      isSelected ? 'bg-primary/10 border border-primary/60' : ''
+                    }`}
                   >
-                    <div className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectEvent?.(ev)}
+                      className="min-w-0 flex-1 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded-sm"
+                    >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
                           className={`font-mono text-[9px] px-1 py-0.25 rounded-sm shrink-0 ${
@@ -154,7 +175,7 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
                         {ev.alertLevel} | {ev.country}
                         {range ? ` | ${range}` : ''}
                       </div>
-                    </div>
+                    </button>
                     <a
                       href={ev.url}
                       target="_blank"
@@ -168,6 +189,20 @@ export function LiveHazardsCard({ feed, refreshing, onRefresh }: LiveHazardsCard
                 );
               })}
             </ul>
+            {selectedEvent && (
+              <div
+                role="status"
+                className={`font-mono text-[10px] rounded-sm px-1.5 py-1 border ${
+                  selectedOutsideAp
+                    ? 'bg-warning-container/40 border-warning/60 text-warning'
+                    : 'bg-surface border-primary/50 text-primary'
+                }`}
+              >
+                {selectedOutsideAp
+                  ? 'Outside the ReliefSwarm operating area: monitoring only'
+                  : `Focused on [${selectedEvent.type}] ${selectedEvent.name} (Andhra Pradesh monitoring region)`}
+              </div>
+            )}
           </div>
         )}
       </div>

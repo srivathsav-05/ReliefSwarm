@@ -56,6 +56,7 @@ export function App() {
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
   const [eventPickerOpen, setEventPickerOpen] = useState(true);
   const [loadingReplay, setLoadingReplay] = useState(false);
+  const [selectedGdacsId, setSelectedGdacsId] = useState<string | null>(null);
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
   const weatherRef = useRef<WeatherSnapshot | null>(null);
@@ -386,6 +387,7 @@ export function App() {
   };
 
   const handleRefreshLive = async () => {
+    setSelectedGdacsId(null);
     const pts = (vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
       id: p.id,
       name: p.name,
@@ -483,6 +485,11 @@ export function App() {
   const routeCount = snapshot ? Object.keys(snapshot.pairs).length : 0;
   const routeProvider = snapshot ? snapshot.provider : null;
 
+  const selectedGdacsEvent =
+    scenarioChoice === 'live-andhra' && selectedGdacsId
+      ? (liveFeed?.gdacsEvents?.find((ev) => ev.id === selectedGdacsId) ?? null)
+      : null;
+
   const commanderHead = simState.commanderQueue[0] ?? null;
   const srAlert = commanderHead
     ? `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. ` +
@@ -573,6 +580,9 @@ export function App() {
               mapZoom={activeScenario?.mapZoom}
               floodShapes={activeScenario?.floodShapes}
               gdacsEvents={scenarioChoice === 'live-andhra' ? liveFeed?.gdacsEvents : null}
+              selectedGdacsId={selectedGdacsId}
+              focusGdacsEvent={selectedGdacsEvent}
+              onSelectGdacsEvent={(ev) => setSelectedGdacsId(ev.id)}
               onCloseInjectFlood={() => setInjectFloodOpen(false)}
               onInjectSavedFlood={handleInjectSavedFlood}
               onInjectDrawnFlood={handleInjectDrawnFlood}
@@ -604,6 +614,8 @@ export function App() {
               liveFeed={scenarioChoice === 'live-andhra' ? liveFeed : null}
               liveRefreshing={liveRefreshing}
               onRefreshLive={() => void handleRefreshLive()}
+              selectedGdacsId={selectedGdacsId}
+              onSelectGdacsEvent={(ev) => setSelectedGdacsId(ev.id)}
             />
           </ErrorBoundary>
         </div>

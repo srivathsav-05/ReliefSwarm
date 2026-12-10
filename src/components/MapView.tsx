@@ -15,6 +15,7 @@ import {
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { VIJAYAWADA_CENTER } from '../data/vijayawada';
 import { clampFloodPolygon } from '../engine/floodReroute';
+import { isNearAndhraPradesh } from './panel/LiveHazardsCard';
 import type { LiveGdacsAlert } from '../engine/liveHazards';
 import type {
   ActiveFlood,
@@ -44,6 +45,9 @@ interface MapViewProps {
   mapZoom?: number;
   floodShapes?: FloodShape[];
   gdacsEvents?: LiveGdacsAlert[] | null;
+  selectedGdacsId?: string | null;
+  focusGdacsEvent?: LiveGdacsAlert | null;
+  onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
   onCloseInjectFlood: () => void;
   onInjectSavedFlood: (shapeId: string) => void;
   onInjectDrawnFlood: (polygon: LngLat[]) => void;
@@ -89,19 +93,20 @@ function createSupplierIcon(): L.DivIcon {
   });
 }
 
-function createGdacsIcon(alertLevel: string, isActive: boolean): L.DivIcon {
+function createGdacsIcon(alertLevel: string, isActive: boolean, isSelected: boolean): L.DivIcon {
   const color =
     alertLevel.toLowerCase() === 'red'
       ? '#EF4444'
       : alertLevel.toLowerCase() === 'orange'
         ? '#F59E0B'
         : '#22D3EE';
-  const opacity = isActive ? '1' : '0.45';
+  const opacity = isActive || isSelected ? '1' : '0.45';
+  const ring = isSelected ? 'box-shadow:0 0 0 3px #22D3EE;' : '';
   return L.divIcon({
     className: 'truck-div-icon',
     iconSize: [24, 24],
     iconAnchor: [12, 12],
-    html: `<div style="width:24px;height:24px;border-radius:9999px;background:#0B0F17;border:2px solid ${color};opacity:${opacity};display:flex;align-items:center;justify-content:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></div>`,
+    html: `<div style="width:24px;height:24px;border-radius:9999px;background:#0B0F17;border:2px solid ${color};opacity:${opacity};${ring}display:flex;align-items:center;justify-content:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></div>`,
   });
 }
 
@@ -121,11 +126,23 @@ function DrawClickHandler({
   return null;
 }
 
-function MapViewportSync({ center, zoom }: { center: LatLng; zoom: number }) {
+function MapViewportSync({
+  center,
+  zoom,
+  focusEvent,
+}: {
+  center: LatLng;
+  zoom: number;
+  focusEvent?: LiveGdacsAlert | null;
+}) {
   const map = useMap();
   useEffect(() => {
+    if (focusEvent) {
+      map.setView([focusEvent.lat, focusEvent.lng], 7);
+      return;
+    }
     map.setView(center, zoom);
-  }, [map, center, zoom]);
+  }, [map, center, zoom, focusEvent]);
   return null;
 }
 
@@ -143,6 +160,9 @@ export function MapView({
   mapZoom = 13,
   floodShapes = SAVED_FLOOD_SHAPES,
   gdacsEvents = null,
+  selectedGdacsId = null,
+  focusGdacsEvent = null,
+  onSelectGdacsEvent,
   onCloseInjectFlood,
   onInjectSavedFlood,
   onInjectDrawnFlood,
@@ -179,7 +199,7 @@ export function MapView({
         zoomControl={true}
         keyboard={true}
       >
-        <MapViewportSync center={mapCenter} zoom={mapZoom} />
+        <MapViewportSync center={mapCenter} zoom={mapZoom} focusEvent={focusGdacsEvent} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
           url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -396,40 +416,55 @@ export function MapView({
 
         {/* GDACS live hazard alert markers */}
         {gdacsEvents &&
-          gdacsEvents.map((ev) => (
-            <Marker
-              key={`gdacs_${ev.id}`}
-              position={[ev.lat, ev.lng]}
-              icon={createGdacsIcon(ev.alertLevel, ev.status === 'Active')}
-            >
-              <Popup>
-                <div className="min-w-[200px] space-y-1 text-xs">
-                  <div className="font-semibold text-on-surface">
-                    [{ev.type}] {ev.name}
-                  </div>
-                  <div className="font-mono text-[11px] text-warning">
-                    {ev.status} | {ev.alertLevel} | {ev.country}
-                  </div>
-                  {(ev.fromDate || ev.toDate || ev.date) && (
-                    <div className="font-mono text-[10px] text-on-surface-muted">
-                      Dates:{' '}
-                      {ev.fromDate && ev.toDate && ev.fromDate !== ev.toDate
-                        ? `${ev.fromDate} to ${ev.toDate}`
-                        : ev.toDate || ev.date}
+          gdacsEvents.map((ev) => {
+            const outsideAp = !isNearAndhraPradesh(ev.lat, ev.lng, ev.country);
+            return (
+              <Marker
+                key={`gdacs_${ev.id}`}
+                position={[ev.lat, ev.lng]}
+                icon={createGdacsIcon(
+                  ev.alertLevel,
+                  ev.status === 'Active',
+                  ev.id === selectedGdacsId
+                )}
+                eventHandlers={{
+                  click: () => onSelectGdacsEvent?.(ev),
+                }}
+              >
+                <Popup>
+                  <div className="min-w-[200px] space-y-1 text-xs">
+                    <div className="font-semibold text-on-surface">
+                      [{ev.type}] {ev.name}
                     </div>
-                  )}
-                  <a
-                    href={ev.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-block font-mono text-[11px] text-primary hover:underline"
-                  >
-                    View GDACS report
-                  </a>
-                </div>
-              </Popup>
-            </Marker>
-          ))}
+                    <div className="font-mono text-[11px] text-warning">
+                      {ev.status} | {ev.alertLevel} | {ev.country}
+                    </div>
+                    {(ev.fromDate || ev.toDate || ev.date) && (
+                      <div className="font-mono text-[10px] text-on-surface-muted">
+                        Dates:{' '}
+                        {ev.fromDate && ev.toDate && ev.fromDate !== ev.toDate
+                          ? `${ev.fromDate} to ${ev.toDate}`
+                          : ev.toDate || ev.date}
+                      </div>
+                    )}
+                    {outsideAp && (
+                      <div className="font-mono text-[10px] text-warning">
+                        Outside the ReliefSwarm operating area: monitoring only
+                      </div>
+                    )}
+                    <a
+                      href={ev.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block font-mono text-[11px] text-primary hover:underline"
+                    >
+                      View GDACS report
+                    </a>
+                  </div>
+                </Popup>
+              </Marker>
+            );
+          })}
 
         {/* 6 Moving Trucks */}
         {trucks.map((truck) => (

@@ -1,5 +1,5 @@
 import type { BenchmarkReport } from '../engine/benchmark';
-import type { LiveHazardsFeed } from '../engine/liveHazards';
+import type { LiveGdacsAlert, LiveHazardsFeed } from '../engine/liveHazards';
 import type { DischargePoint, ScenarioDataSource, SimulationState } from '../types/domain';
 import { AgentFeed } from './panel/AgentFeed';
 import { BenchmarkPreview } from './panel/BenchmarkPreview';
@@ -42,6 +42,8 @@ interface RightPanelProps {
   liveFeed?: LiveHazardsFeed | null;
   liveRefreshing?: boolean;
   onRefreshLive?: () => void;
+  selectedGdacsId?: string | null;
+  onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
 }
 
 export function RightPanel({
@@ -66,6 +68,8 @@ export function RightPanel({
   liveFeed,
   liveRefreshing = false,
   onRefreshLive,
+  selectedGdacsId = null,
+  onSelectGdacsEvent,
 }: RightPanelProps) {
   const activeTrucks = state.trucks.filter((t) => t.status !== 'idle').length;
   const deliveredOrders = state.orders.filter((o) => o.status === 'delivered').length;
@@ -132,6 +136,8 @@ export function RightPanel({
                 feed={liveFeed}
                 refreshing={liveRefreshing}
                 onRefresh={onRefreshLive}
+                selectedEventId={selectedGdacsId}
+                onSelectEvent={onSelectGdacsEvent}
               />
             )}
             <ReportNeedForm
