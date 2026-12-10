@@ -57,6 +57,9 @@ export function App() {
   } | null>(null);
   const [autoPlayActive, setAutoPlayActive] = useState(false);
   const [autoPlayStage, setAutoPlayStage] = useState<string | null>(null);
+  // Screen-reader announcements for events that need attention (not every feed line).
+  const [srAlert, setSrAlert] = useState('');
+  const [srStatus, setSrStatus] = useState('');
   const workerRef = useRef<Worker | null>(null);
 
   const snapshotRef = useRef<RouteSnapshot | null>(null);
@@ -396,8 +399,40 @@ export function App() {
   const routeCount = snapshot ? Object.keys(snapshot.pairs).length : 0;
   const routeProvider = snapshot ? snapshot.provider : null;
 
+  const commanderHead = simState.commanderQueue[0] ?? null;
+  useEffect(() => {
+    if (!commanderHead) return;
+    setSrAlert(
+      `Human Commander decision needed for ${commanderHead.truckName}: ${commanderHead.reason}. ` +
+        `The safest option (${commanderHead.safestAction}) is applied after 20 seconds.`
+    );
+  }, [commanderHead?.id]);
+
+  const floodCount = simState.activeFloods.length;
+  const latestFloodName = simState.activeFloods[floodCount - 1]?.name;
+  useEffect(() => {
+    setSrStatus(
+      floodCount > 0 && latestFloodName
+        ? `Flood zone active: ${latestFloodName}. Routes are being checked.`
+        : ''
+    );
+  }, [floodCount, latestFloodName]);
+
+  useEffect(() => {
+    if (benchmarkReport) setSrStatus('Benchmark finished. Results are in the Benchmark tab.');
+  }, [benchmarkReport]);
+
   return (
     <div className="h-screen w-screen flex flex-col bg-surface text-on-surface overflow-hidden">
+      <a href="#operations-panel" className="skip-link">
+        Skip to operations panel
+      </a>
+      <div className="sr-only" role="alert" aria-live="assertive">
+        {srAlert}
+      </div>
+      <div className="sr-only" role="status" aria-live="polite">
+        {srStatus}
+      </div>
       <TopBar
         runState={simState.runState}
         simTimeSec={simState.simTimeSec}
@@ -425,8 +460,11 @@ export function App() {
       />
 
       {/* 65/35 command-center split wrapped in ErrorBoundaries */}
-      <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr]">
-        <div className="min-h-[340px] h-full">
+      <main
+        aria-label="Relief operations"
+        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[65fr_35fr]"
+      >
+        <section aria-label="Map of trucks, Regional Suppliers, relief sites and flood zones" className="min-h-[340px] h-full">
           <ErrorBoundary label="Map View">
             <MapView
               suppliers={simState.suppliers}
@@ -448,7 +486,7 @@ export function App() {
               onClearFloods={handleClearFloods}
             />
           </ErrorBoundary>
-        </div>
+        </section>
         <div className="min-h-0 h-full overflow-hidden">
           <ErrorBoundary label="Operations Panel">
             <RightPanel

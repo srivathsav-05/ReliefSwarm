@@ -30,7 +30,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render() {
     if (this.state.hasError) {
       return (
-        <div className="h-full w-full flex flex-col items-center justify-center bg-surface-panel border border-outline p-grid-3 text-center gap-2">
+        <div
+          role="alert"
+          className="h-full w-full flex flex-col items-center justify-center bg-surface-panel border border-outline p-grid-3 text-center gap-2"
+        >
           <div className="font-title text-title-sm text-danger">
             {this.props.label} encountered an error
           </div>

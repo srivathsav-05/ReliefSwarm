@@ -7,7 +7,7 @@ import {
   ShieldCheck,
   Truck as TruckIcon,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { UNIT_DEFINITIONS } from '../config/demand';
 import type { BenchmarkReport, MetricStats } from '../engine/benchmark';
 import { formatSimTime } from '../engine/simulator';
@@ -37,6 +37,18 @@ interface RightPanelProps {
 }
 
 export type PanelTab = 'overview' | 'orders' | 'suppliers' | 'benchmark';
+
+const TAB_ORDER: PanelTab[] = ['overview', 'orders', 'suppliers', 'benchmark'];
+
+// WAI-ARIA tabs pattern: Left/Right/Home/End move between tabs.
+export function nextTabForKey(current: PanelTab, key: string): PanelTab | null {
+  const idx = TAB_ORDER.indexOf(current);
+  if (key === 'ArrowRight') return TAB_ORDER[(idx + 1) % TAB_ORDER.length];
+  if (key === 'ArrowLeft') return TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length];
+  if (key === 'Home') return TAB_ORDER[0];
+  if (key === 'End') return TAB_ORDER[TAB_ORDER.length - 1];
+  return null;
+}
 
 const AGENT_STYLES: Record<AgentRole, { badge: string; border: string }> = {
   weather: {
@@ -183,6 +195,14 @@ export function RightPanel({
     0
   );
 
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    const next = nextTabForKey(activeTab, e.key);
+    if (!next) return;
+    e.preventDefault();
+    onTabChange(next);
+    document.getElementById(`panel-tab-${next}`)?.focus();
+  };
+
   const handleNeedSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = needText.trim();
@@ -197,9 +217,17 @@ export function RightPanel({
   };
 
   return (
-    <aside className="h-full bg-surface-panel border-l border-outline flex flex-col overflow-hidden">
+    <aside
+      id="operations-panel"
+      aria-label="Operations panel"
+      className="h-full bg-surface-panel border-l border-outline flex flex-col overflow-hidden"
+    >
       {/* Live KPI strip */}
-      <div className="grid grid-cols-3 gap-px bg-outline border-b border-outline shrink-0">
+      <div
+        className="grid grid-cols-3 gap-px bg-outline border-b border-outline shrink-0"
+        role="group"
+        aria-label="Live totals"
+      >
         <div className="bg-surface-panel px-grid-2 py-grid-1">
           <div className="font-label text-section-label uppercase text-on-surface-muted flex items-center gap-1">
             <TruckIcon className="w-3 h-3 text-primary" />
@@ -229,7 +257,10 @@ export function RightPanel({
 
       {/* Auto-Play status banner */}
       {autoPlayStage && (
-        <div className="px-grid-2 py-1.5 bg-primary-container border-b border-primary/40 text-[11px] font-mono text-on-primary-container shrink-0">
+        <div
+          role="status"
+          className="px-grid-2 py-1.5 bg-primary-container border-b border-primary/40 text-[11px] font-mono text-on-primary-container shrink-0"
+        >
           {autoPlayStage}
         </div>
       )}
@@ -252,6 +283,8 @@ export function RightPanel({
             <button
               type="button"
               onClick={onToggleLiveWeather}
+              aria-pressed={liveWeatherEnabled}
+              aria-label="Use live Open-Meteo rainfall"
               className={`px-1.5 py-0.5 rounded-sm font-mono text-[10px] border ${
                 liveWeatherEnabled
                   ? 'bg-primary-container border-primary text-on-primary-container'
@@ -265,7 +298,11 @@ export function RightPanel({
       </div>
 
       {/* Tab Navigation */}
-      <div className="flex border-b border-outline bg-surface shrink-0 px-grid-1 gap-grid-1">
+      <div
+        role="tablist"
+        aria-label="Operations views"
+        className="flex border-b border-outline bg-surface shrink-0 px-grid-1 gap-grid-1"
+      >
         {(
           [
             { id: 'overview', label: 'Operations' },
@@ -276,7 +313,13 @@ export function RightPanel({
         ).map((item) => (
           <button
             key={item.id}
+            id={`panel-tab-${item.id}`}
             type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            aria-controls="panel-tabpanel"
+            tabIndex={activeTab === item.id ? 0 : -1}
+            onKeyDown={handleTabKeyDown}
             onClick={() => onTabChange(item.id)}
             className={`px-2 py-2 font-label text-label-md border-b-2 transition-colors duration-state-change ${
               activeTab === item.id
@@ -290,7 +333,13 @@ export function RightPanel({
       </div>
 
       {/* Panel Body */}
-      <div className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2">
+      <div
+        id="panel-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`panel-tab-${activeTab}`}
+        tabIndex={0}
+        className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2"
+      >
         {activeTab === 'overview' && (
           <>
             {/* Report a need */}
@@ -312,21 +361,28 @@ export function RightPanel({
                   type="text"
                   value={needText}
                   onChange={(e) => setNeedText(e.target.value)}
+                  maxLength={500}
+                  autoComplete="off"
+                  aria-describedby="report-need-help"
                   placeholder="Singh Nagar shelter, 300 people, urgent water"
-                  className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary"
+                  className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary"
                 />
                 <button
                   type="submit"
                   disabled={!needText.trim() || submitting}
+                  aria-label={submitting ? 'Adding need' : 'Add need as a relief order'}
                   className="h-8 px-2.5 rounded-sm bg-primary text-on-primary font-label text-label-sm inline-flex items-center gap-1 disabled:opacity-45"
                 >
                   <Send className="w-3 h-3" />
                   <span>{submitting ? '...' : 'Add'}</span>
                 </button>
               </form>
-              {lastIntakeNotice && (
-                <div className="font-mono text-[11px] text-primary">{lastIntakeNotice}</div>
-              )}
+              <p id="report-need-help" className="sr-only">
+                Describe the site, number of people, item and urgency. The engine computes the quantity.
+              </p>
+              <div role="status" className="font-mono text-[11px] text-primary">
+                {lastIntakeNotice ?? ''}
+              </div>
             </section>
 
             {/* Decision Card */}
@@ -470,7 +526,13 @@ export function RightPanel({
                   Agent feed is empty while IDLE.
                 </p>
               ) : (
-                <div className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1">
+                <div
+                  role="log"
+                  aria-label="Agent Negotiation Feed"
+                  aria-live="off"
+                  tabIndex={0}
+                  className="space-y-1.5 max-h-[240px] overflow-y-auto pr-1"
+                >
                   {state.feed.map((entry) => {
                     const style = AGENT_STYLES[entry.agent];
                     return (
@@ -638,11 +700,14 @@ export function RightPanel({
                     30 Seeded Variations: Mean (Min-Max)
                   </div>
                   <table className="w-full text-[11px] font-mono border-collapse">
+                    <caption className="sr-only">
+                      Benchmark over 30 seeded runs: mean and range per metric for each policy
+                    </caption>
                     <thead>
                       <tr className="border-b border-outline text-on-surface-muted text-left">
-                        <th className="py-1.5 px-1">Metric</th>
+                        <th scope="col" className="py-1.5 px-1">Metric</th>
                         {benchmarkReport.summaries.map((s) => (
-                          <th key={s.policy} className="py-1.5 px-1">
+                          <th scope="col" key={s.policy} className="py-1.5 px-1">
                             {s.policy === 'relief_swarm'
                               ? 'ReliefSwarm'
                               : s.policy === 'greedy_priority'
@@ -742,14 +807,15 @@ export function RightPanel({
                     Scripted Demo Scenario (Headline + Demo Flood)
                   </div>
                   <table className="w-full text-[11px] font-mono border-collapse">
+                    <caption className="sr-only">Results for the scripted demo scenario</caption>
                     <thead>
                       <tr className="border-b border-outline text-on-surface-muted text-left">
-                        <th className="py-1 px-1">Policy</th>
-                        <th className="py-1 px-1">Priority %</th>
-                        <th className="py-1 px-1">Replans</th>
-                        <th className="py-1 px-1">Delay</th>
-                        <th className="py-1 px-1">Caught</th>
-                        <th className="py-1 px-1">Auto %</th>
+                        <th scope="col" className="py-1 px-1">Policy</th>
+                        <th scope="col" className="py-1 px-1">Priority %</th>
+                        <th scope="col" className="py-1 px-1">Replans</th>
+                        <th scope="col" className="py-1 px-1">Delay</th>
+                        <th scope="col" className="py-1 px-1">Caught</th>
+                        <th scope="col" className="py-1 px-1">Auto %</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-outline">

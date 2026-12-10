@@ -137,6 +137,7 @@ export function MapView({
         zoom={13}
         className="w-full h-full z-0"
         zoomControl={true}
+        keyboard={true}
       >
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -389,7 +390,7 @@ export function MapView({
 
       {/* Inject Flood compact picker overlay */}
       {injectFloodOpen && (
-        <div className="absolute top-3 right-3 z-[450] w-[310px] bg-surface-panel/95 border border-outline-strong rounded p-grid-2 shadow-xl space-y-2">
+        <div role="region" aria-label="Inject Flood Zone" className="absolute top-3 right-3 z-[450] w-[310px] bg-surface-panel/95 border border-outline-strong rounded p-grid-2 shadow-xl space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-title text-title-sm text-on-surface">Inject Flood Zone</span>
             <button
@@ -441,7 +442,7 @@ export function MapView({
 
           {!drawMode ? (
             <div className="space-y-1.5">
-              <div className="space-y-1 max-h-[190px] overflow-y-auto">
+              <div role="radiogroup" aria-label="Saved flood shapes" className="space-y-1 max-h-[190px] overflow-y-auto">
                 {SAVED_FLOOD_SHAPES.map((shape) => (
                   <label
                     key={shape.id}
@@ -469,6 +470,7 @@ export function MapView({
                 <button
                   type="button"
                   onClick={() => onInjectSavedFlood(previewShapeId)}
+                  aria-label="Apply selected flood zone"
                   className="flex-1 h-8 rounded bg-danger text-on-danger font-label text-label-md hover:opacity-90"
                 >
                   Apply Flood

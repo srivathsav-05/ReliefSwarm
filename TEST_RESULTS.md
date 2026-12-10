@@ -1,5 +1,7 @@
 # ReliefSwarm Verification & Test Results
 
+> **Current status (submission build):** `npm test` runs **70 tests in 6 files, all passing**, with about 73% line coverage (`npm run test:coverage`). New since the summary below: API security tests (`lib/proxy/__tests__/handlers.test.ts`), engine unit tests (`src/engine/__tests__/units.test.ts`) and automated axe-core accessibility tests (`src/components/__tests__/accessibility.test.tsx`). The detailed results below are from the Phase 3 fix pass.
+
 Verified cleanly on commit `main` after the Phase 3 fix pass (real telemetry freshness, GPS dropout chaos injection, conditional flood-hit benchmark metrics, Web Worker scoreboard).
 
 ## 1. Automated Test Suite (`npm test`)

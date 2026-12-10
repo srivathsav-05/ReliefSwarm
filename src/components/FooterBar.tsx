@@ -34,7 +34,9 @@ export function FooterBar({
       <span className="font-label text-label-sm text-on-surface-muted truncate">
         Simulated scenario data: trucks, stock, sites, and requests are simulated.
       </span>
-      <span className={`font-mono text-mono-sm shrink-0 ${rightTone}`}>{rightText}</span>
+      <span role="status" className={`font-mono text-mono-sm shrink-0 ${rightTone}`}>
+        {rightText}
+      </span>
     </footer>
   );
 }

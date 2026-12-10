@@ -20,15 +20,15 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
   return (
     <div
       className="fixed bottom-10 left-4 sm:left-auto sm:right-[36%] z-[500] w-[350px] max-w-[calc(100vw-2rem)] bg-surface-panel border border-warning rounded shadow-2xl p-grid-2 space-y-2"
-      role="dialog"
-      aria-label="Human Commander Queue"
+      role="region"
+      aria-labelledby="commander-dock-title"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
-          <span className="font-title text-title-sm text-on-surface truncate">
+          <h2 id="commander-dock-title" className="font-title text-title-sm text-on-surface truncate">
             Human Commander: {active.truckName}
-          </span>
+          </h2>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {remainingQueued > 0 && (
@@ -36,7 +36,10 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
               +{remainingQueued} queued
             </span>
           )}
-          <span className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container">
+          <span
+            aria-hidden="true"
+            className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container"
+          >
             <Clock className="w-3 h-3" />
             <span>{secondsLeft}s</span>
           </span>
@@ -44,7 +47,15 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       </div>
 
       {/* 20s countdown bar */}
-      <div className="h-1 w-full rounded-full bg-surface overflow-hidden">
+      <div
+        className="h-1 w-full rounded-full bg-surface overflow-hidden"
+        role="progressbar"
+        aria-label="Time left before the safest option is applied"
+        aria-valuemin={0}
+        aria-valuemax={20}
+        aria-valuenow={secondsLeft}
+        aria-valuetext={`${secondsLeft} seconds left`}
+      >
         <div
           className="h-full bg-warning transition-all duration-150"
           style={{ width: `${progressPct}%` }}
@@ -80,6 +91,7 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
         <button
           type="button"
           onClick={() => onResolve(active.id, 'approve')}
+          aria-label={`Approve dispatch of ${active.truckName} to ${active.primaryOption.siteName}`}
           className="flex-1 h-8 rounded bg-primary text-on-primary font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
         >
           <Check className="w-3.5 h-3.5" />
@@ -90,6 +102,7 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
           <button
             type="button"
             onClick={() => onResolve(active.id, 'reroute')}
+            aria-label={`Use detour route for ${active.truckName}`}
             className="flex-1 h-8 rounded bg-success text-on-success font-label text-label-sm inline-flex items-center justify-center gap-1 hover:opacity-90"
           >
             <GitBranch className="w-3.5 h-3.5" />
@@ -100,6 +113,7 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
         <button
           type="button"
           onClick={() => onResolve(active.id, 'reject')}
+          aria-label={`Reject dispatch of ${active.truckName}`}
           className="h-8 px-2.5 rounded bg-surface border border-outline-strong text-danger hover:bg-danger-container font-label text-label-sm inline-flex items-center justify-center gap-1"
         >
           <XCircle className="w-3.5 h-3.5" />

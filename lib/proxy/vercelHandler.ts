@@ -1,0 +1,35 @@
+// Thin adapter shared by the Vercel functions in /api. Keeping it framework-light
+// means the same handlers can move to Netlify Functions or the Vite dev proxy.
+import { extractClientIp, type ProxyResponse } from './handlers.ts';
+
+export interface ApiRequest {
+  method?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body?: unknown;
+}
+
+export interface ApiResponse {
+  status: (code: number) => ApiResponse;
+  json: (body: unknown) => void;
+  setHeader?: (name: string, value: string) => void;
+}
+
+export function createPostHandler(
+  run: (args: { ip: string; body: unknown }) => Promise<ProxyResponse>
+) {
+  return async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+    res.setHeader?.('Cache-Control', 'no-store');
+    if (req.method !== 'POST') {
+      res.setHeader?.('Allow', 'POST');
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    const contentType = String(req.headers['content-type'] ?? '');
+    if (!contentType.toLowerCase().includes('application/json')) {
+      res.status(415).json({ error: 'Content-Type must be application/json' });
+      return;
+    }
+    const result = await run({ ip: extractClientIp(req.headers), body: req.body });
+    res.status(result.status).json(result.body);
+  };
+}

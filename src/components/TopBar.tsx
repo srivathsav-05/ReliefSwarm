@@ -72,13 +72,13 @@ export function TopBar({
         : 'bg-surface border border-outline text-on-surface-muted';
 
   return (
-    <header className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1">
+    <header aria-label="Simulation controls" className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1">
       <div className="flex items-center gap-grid-2 min-w-0">
         <div className="flex items-center gap-grid-1">
-          <Waves className="w-4 h-4 text-primary shrink-0" />
-          <span className="font-title text-title-md text-on-surface tracking-tight">
+          <Waves className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
+          <h1 className="font-title text-title-md text-on-surface tracking-tight">
             ReliefSwarm
-          </span>
+          </h1>
         </div>
         <span className="hidden 2xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
           Vijayawada (Simulated)
@@ -87,10 +87,16 @@ export function TopBar({
 
       <div className="flex items-center gap-grid-1 flex-wrap justify-end">
         <div className="flex items-center gap-grid-1 px-grid-1 py-1 rounded bg-surface border border-outline">
-          <span className="font-mono text-mono-md text-on-surface tabular-nums">
+          <span
+            className="font-mono text-mono-md text-on-surface tabular-nums"
+            aria-label={`Simulation time ${formatSimTime(simTimeSec)}`}
+          >
             {formatSimTime(simTimeSec)}
           </span>
-          <span className={`font-mono text-mono-sm px-1.5 py-0.5 rounded-sm ${statusStyles}`}>
+          <span
+            role="status"
+            className={`font-mono text-mono-sm px-1.5 py-0.5 rounded-sm ${statusStyles}`}
+          >
             {statusLabel}
           </span>
         </div>
@@ -128,6 +134,7 @@ export function TopBar({
           type="button"
           onClick={onToggleAutoPlay}
           disabled={startDisabled}
+          aria-pressed={autoPlayActive}
           className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded border font-label text-label-md transition-colors duration-state-change disabled:opacity-45 ${
             autoPlayActive
               ? 'bg-success-container border-success text-on-success-container'
@@ -143,6 +150,9 @@ export function TopBar({
           type="button"
           onClick={onToggleInjectFlood}
           disabled={startDisabled}
+          aria-pressed={injectFloodOpen}
+          aria-label="Inject Flood"
+          title="Open the flood zone picker"
           className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded font-label text-label-md border transition-colors duration-state-change disabled:opacity-45 ${
             injectFloodOpen
               ? 'bg-danger-container border-danger text-on-danger-container'
@@ -157,6 +167,7 @@ export function TopBar({
           type="button"
           onClick={onGpsDropout}
           disabled={routesStatus !== 'ready'}
+          aria-label="GPS Dropout: pause GPS for one truck for 10 simulated minutes"
           className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface hover:border-warning font-label text-label-md transition-colors duration-state-change disabled:opacity-45"
           title="Pause GPS telemetry for one truck for 10 sim min (offline-safe chaos test)"
         >
@@ -168,6 +179,12 @@ export function TopBar({
           type="button"
           onClick={onRunBenchmark}
           disabled={startDisabled || benchmarkRunning}
+          aria-busy={benchmarkRunning}
+          aria-label={
+            benchmarkRunning && benchmarkProgress
+              ? `Benchmark running, ${benchmarkProgress.completed} of ${benchmarkProgress.total} runs done`
+              : 'Run Benchmark: 30 seeded runs'
+          }
           className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface hover:border-primary font-label text-label-md transition-colors duration-state-change disabled:opacity-45"
           title="Run 30-variation headless benchmark in a Web Worker"
         >
@@ -184,6 +201,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onReset}
+          aria-label="Reset simulation"
           className="inline-flex items-center gap-1.5 h-8 px-grid-1 rounded bg-surface border border-outline text-on-surface-muted hover:text-on-surface hover:border-outline-strong font-label text-label-md transition-colors duration-state-change"
           title="Reset simulation to 00:00:00"
         >
@@ -201,6 +219,8 @@ export function TopBar({
               key={spd}
               type="button"
               onClick={() => onSpeedChange(spd)}
+              aria-pressed={speedMultiplier === spd}
+              aria-label={`Speed ${spd}x`}
               className={`px-2 py-1 rounded-sm font-mono text-mono-sm transition-colors duration-state-change ${
                 speedMultiplier === spd
                   ? 'bg-primary-container text-on-primary-container'
@@ -215,6 +235,14 @@ export function TopBar({
         <button
           type="button"
           onClick={onToggleOnline}
+          aria-pressed={onlineMode && !rateLimited}
+          aria-label={
+            rateLimited
+              ? 'Offline: online limit reached, using cached data'
+              : onlineMode
+                ? 'Online mode on. Press to switch to Offline cached mode'
+                : 'Offline cached mode. Press to switch to Online mode'
+          }
           className={`inline-flex items-center gap-1.5 h-8 px-grid-1 rounded border font-mono text-mono-sm transition-colors duration-state-change ${
             onlineMode && !rateLimited
               ? 'bg-primary-container border-primary text-on-primary-container'

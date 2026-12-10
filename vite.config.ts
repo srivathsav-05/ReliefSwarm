@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+/// <reference types="vitest" />
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import {
@@ -80,5 +81,29 @@ export default defineConfig({
   plugins: [react(), apiDevProxyPlugin()],
   server: {
     port: 5173,
+  },
+  build: {
+    target: 'es2020',
+    rollupOptions: {
+      output: {
+        // Split large, rarely-changing libraries into their own cacheable chunks.
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react';
+          if (/[\\/](leaflet|react-leaflet|@react-leaflet)[\\/]/.test(id)) return 'map';
+          if (/[\\/]@turf[\\/]/.test(id)) return 'geo';
+          return 'vendor';
+        },
+      },
+    },
+  },
+  test: {
+    environment: 'node',
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.{ts,tsx}', 'lib/**/*.ts'],
+      exclude: ['src/**/__tests__/**', 'src/main.tsx', 'src/workers/**'],
+      reporter: ['text-summary', 'html'],
+    },
   },
 });
