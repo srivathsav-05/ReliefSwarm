@@ -200,30 +200,32 @@ export async function handleLiveHazardsProxy(params: {
             const status: 'Active' | 'Recent (ended)' =
               toMs >= activeCutoffMs ? 'Active' : 'Recent (ended)';
             return {
-              id,
-              name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
-              type,
-              alertLevel: f.properties?.alertlevel ?? 'Orange',
-              country: f.properties?.country ?? 'Unknown',
-              lng: f.geometry?.coordinates?.[0] ?? centerLng,
-              lat: f.geometry?.coordinates?.[1] ?? centerLat,
-              date: rawTo,
-              fromDate: rawFrom || rawTo,
-              toDate: rawTo,
-              status,
-              url:
-                f.properties?.url?.report ??
-                `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`,
-              _toMs: toMs,
+              toMs,
+              alert: {
+                id,
+                name: f.properties?.name ?? 'GDACS Flood/Cyclone Alert',
+                type,
+                alertLevel: f.properties?.alertlevel ?? 'Orange',
+                country: f.properties?.country ?? 'Unknown',
+                lng: f.geometry?.coordinates?.[0] ?? centerLng,
+                lat: f.geometry?.coordinates?.[1] ?? centerLat,
+                date: rawTo,
+                fromDate: rawFrom || rawTo,
+                toDate: rawTo,
+                status,
+                url:
+                  f.properties?.url?.report ??
+                  `https://www.gdacs.org/report.aspx?eventtype=${encodeURIComponent(type)}&eventid=${encodeURIComponent(id)}`,
+              },
             };
           })
           .filter((item): item is NonNullable<typeof item> => item !== null)
           .sort((a, b) => {
-            if (a.status !== b.status) return a.status === 'Active' ? -1 : 1;
-            return b._toMs - a._toMs;
+            if (a.alert.status !== b.alert.status) return a.alert.status === 'Active' ? -1 : 1;
+            return b.toMs - a.toMs;
           })
           .slice(0, 10)
-          .map(({ _toMs: _, ...alert }) => alert);
+          .map((item) => item.alert);
       } catch {
         errors.push('GDACS alerts: invalid JSON');
       }

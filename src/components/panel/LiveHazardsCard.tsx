@@ -41,7 +41,9 @@ export function LiveHazardsCard({
     : [];
   const activeCount = gdacsList ? gdacsList.filter((ev) => ev.status === 'Active').length : 0;
   const selectedEvent =
-    gdacsList && selectedEventId ? (gdacsList.find((ev) => ev.id === selectedEventId) ?? null) : null;
+    gdacsList && selectedEventId
+      ? (gdacsList.find((ev) => ev.id === selectedEventId) ?? null)
+      : null;
   const selectedOutsideAp =
     selectedEvent !== null &&
     !isNearAndhraPradesh(selectedEvent.lat, selectedEvent.lng, selectedEvent.country);

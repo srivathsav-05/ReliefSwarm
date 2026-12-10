@@ -144,8 +144,7 @@ export function validateWhySentence(sentence: string, allowedNumbers: number[]):
 }
 
 export type ReliefNeedParseResult =
-  | { ok: true; order: GeminiParsedOrder }
-  | { ok: false; message: string };
+  { ok: true; order: GeminiParsedOrder } | { ok: false; message: string };
 
 /** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser without guessing unknown sites. */
 export async function parseReliefNeedInput(params: {
@@ -182,7 +181,8 @@ export async function parseReliefNeedInput(params: {
     if (!order) {
       return {
         ok: false,
-        message: 'Could not match a known relief site. Include a site name (e.g. Singh Nagar, GGH, Nunna).',
+        message:
+          'Could not match a known relief site. Include a site name (e.g. Singh Nagar, GGH, Nunna).',
       };
     }
     return { ok: true, order };
@@ -435,7 +435,10 @@ export async function parseVoiceOrderInput(params: {
     const data = (await res.json()) as { text?: string };
     const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      return { ok: false, message: 'Could not understand voice recording; type your request instead' };
+      return {
+        ok: false,
+        message: 'Could not understand voice recording; type your request instead',
+      };
     }
     const obj = JSON.parse(jsonMatch[0]) as {
       transcript?: unknown;
@@ -480,7 +483,8 @@ export async function parseVoiceOrderInput(params: {
       };
     }
 
-    const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
+    const finalTranscript =
+      transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
     return {
       ok: true,
       transcript: finalTranscript,

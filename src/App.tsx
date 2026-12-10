@@ -479,7 +479,9 @@ export function App() {
       );
       return;
     }
-    setLastIntakeNotice(`Photo check (${analysis.source}): No flooding detected. ${analysis.summary}`);
+    setLastIntakeNotice(
+      `Photo check (${analysis.source}): No flooding detected. ${analysis.summary}`
+    );
   };
 
   const routeCount = snapshot ? Object.keys(snapshot.pairs).length : 0;

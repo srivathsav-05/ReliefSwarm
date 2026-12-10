@@ -271,4 +271,56 @@ describe('LiveHazardsCard accessibility', () => {
     expect(container.textContent).toContain('No active alerts in Andhra Pradesh');
     expect(container.textContent).toContain('Bay Flood Watch');
   });
+
+  it('passes axe with selected out-of-area GDACS event, aria-current, and role="status" notice', async () => {
+    const { container } = render(
+      <LiveHazardsCard
+        feed={{
+          fetchedAt: '2026-12-10T10:15:00.000Z',
+          source: 'live',
+          weatherReadings: [
+            {
+              pointId: 'wx_ggh',
+              pointName: 'GGH Central',
+              lat: 16.512,
+              lng: 80.633,
+              precipitationMm: 0,
+              risk: 0,
+            },
+          ],
+          riverDischargeM3s: 7.8,
+          gdacsEvents: [
+            {
+              id: '202',
+              name: 'RecentEndedCyclone',
+              type: 'TC',
+              alertLevel: 'Red',
+              country: 'Philippines',
+              lat: 14.5,
+              lng: 121.0,
+              date: '2026-12-03',
+              fromDate: '2026-11-30',
+              toDate: '2026-12-03',
+              status: 'Recent (ended)',
+              url: 'https://www.gdacs.org/report.aspx?eventtype=TC&eventid=202',
+            },
+          ],
+          errors: [],
+          summaryText: 'Live: rain peak 0.0 mm/h, GloFAS 7.8 m3/s, 1 GDACS alerts.',
+        }}
+        refreshing={false}
+        onRefresh={noop}
+        selectedEventId="202"
+        onSelectEvent={noop}
+      />
+    );
+    await expectNoAxeViolations(container);
+    expect(container.querySelector('[aria-current="true"]')).not.toBeNull();
+    const statusEl = container.querySelector('[role="status"]');
+    expect(statusEl?.textContent).toContain(
+      'Outside the ReliefSwarm operating area: monitoring only'
+    );
+    expect(container.textContent).toContain('No active flood or cyclone alerts');
+    expect(container.textContent).toContain('2026-11-30 to 2026-12-03');
+  });
 });
