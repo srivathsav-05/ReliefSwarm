@@ -57,12 +57,12 @@ export function enqueueBlockedTruck(params: {
   origRemainingMin: number;
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
-  const { truck, prevState, flood, origRemainingMin, commanderQueue, geminiCache, pushFeed } =
+  const { truck, prevState, flood, origRemainingMin, commanderQueue, geminiCache, emitAgentEvent } =
     params;
   const leg = truck.activeLeg!;
-  pushFeed(
+  emitAgentEvent(
     'route',
     'Route Safety',
     `BLOCKED: ${truck.name} leg ${leg.routeKey} hits ${flood.name} with no safe cached detour. Escalating to Human Commander.`
@@ -120,7 +120,7 @@ function escalateDetourToCommander(params: {
   detourConfidence: ReturnType<typeof computeConfidence>;
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
   const {
     truck,
@@ -133,7 +133,7 @@ function escalateDetourToCommander(params: {
     detourConfidence,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   const leg = truck.activeLeg!;
   if (truck.status !== 'holding') truck.resumeStatus = truck.status;
@@ -146,7 +146,7 @@ function escalateDetourToCommander(params: {
     cost: Number((detour.rerouteDurationSec / 60 + riskPenaltyMinutes).toFixed(1)),
     reasonTag: 'Safe detour',
   };
-  pushFeed(
+  emitAgentEvent(
     'route',
     'Route Safety',
     `${truck.name} intersects ${flood.name}. Detour found (${deltaMin >= 0 ? '+' : ''}${deltaMin} min, confidence ${detourConfidence.total.toFixed(2)}) -> holding for Human Commander.`
@@ -213,7 +213,7 @@ export function handleDetourDecision(params: {
   origRemainingMin: number;
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { replanDelta: number; delayDeltaMin: number } {
   const {
     truck,
@@ -224,7 +224,7 @@ export function handleDetourDecision(params: {
     origRemainingMin,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   const leg = truck.activeLeg!;
   const { detourHazard, deltaMin, detourConfidence } = evaluateDetourOption(
@@ -247,12 +247,12 @@ export function handleDetourDecision(params: {
       elapsedSec: 0,
       etaMinutes: Number((detour.rerouteDurationSec / 60).toFixed(1)),
     };
-    pushFeed(
+    emitAgentEvent(
       'route',
       'Route Safety',
       `Rerouted ${truck.name} around ${flood.name}${detour.backtrackNote}: ${deltaMin >= 0 ? '+' : ''}${deltaMin} min.`
     );
-    pushFeed(
+    emitAgentEvent(
       'dispatcher',
       'Dispatcher',
       `${truck.name} detour clear of flood (confidence ${detourConfidence.total.toFixed(2)}) -> auto-approved.`
@@ -274,7 +274,7 @@ export function handleDetourDecision(params: {
     detourConfidence,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   });
   return { replanDelta: 0, delayDeltaMin: 0 };
 }

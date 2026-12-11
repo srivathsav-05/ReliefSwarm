@@ -16,7 +16,7 @@ export const weatherHazardAgent: Agent = {
       trucks: ctx.trucks,
       weatherSnapshot: ctx.weatherSnapshot,
       liveWeatherReadings: ctx.liveWeatherReadings,
-      pushFeed: (_agent, _label, message) => {
+      emitAgentEvent: (_agent, _label, message) => {
         const peakRain = ctx.weatherReadings.reduce((m, r) => Math.max(m, r.precipitationMm), 0);
         const msg: HazardUpdateMessage = {
           id: `haz_${Math.round(ctx.nextSimTime)}`,
@@ -70,7 +70,7 @@ export const weatherHazardAgent: Agent = {
       snapshot: ctx.snapshot,
       activeFloods: ctx.activeFloods,
       weatherReadings: ctx.weatherReadings,
-      pushFeed: (agent, agentLabel, message) => {
+      emitAgentEvent: (agent, agentLabel, message) => {
         out.push({
           id: `req_${out.length + 1}_${Math.round(ctx.nextSimTime)}`,
           kind: 'OperationalNotice',
@@ -92,7 +92,7 @@ export const weatherHazardAgent: Agent = {
       snapshot: ctx.snapshot,
       activeFloods: ctx.activeFloods,
       weatherReadings: ctx.weatherReadings,
-      pushFeed: (agent, agentLabel, message) => {
+      emitAgentEvent: (agent, agentLabel, message) => {
         out.push({
           id: `mov_${out.length + 1}_${Math.round(ctx.nextSimTime)}`,
           kind: 'OperationalNotice',

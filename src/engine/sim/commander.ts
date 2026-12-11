@@ -1,4 +1,5 @@
-import { DECISIONS_MAX_ENTRIES, FEED_MAX_ENTRIES } from '../../config/weights';
+import { InTickMessageBus } from '../../agents/bus';
+import { DECISIONS_MAX_ENTRIES } from '../../config/weights';
 import type {
   CommanderRequest,
   CommanderResolution,
@@ -181,18 +182,15 @@ export function resolveCommanderRequest(
   const rejectedCooldowns = [...prevState.rejectedCooldowns];
   const truck = trucks.find((t) => t.id === req.truckId);
   const newDecisions = [...prevState.decisions];
-  const newFeed = [
-    {
-      id: `feed_cmd_${prevState.feed.length + 1}_${Math.round(prevState.simTimeSec)}`,
-      simTimeSec: prevState.simTimeSec,
-      agent: 'dispatcher' as const,
-      agentLabel: 'Dispatcher',
-      message: isTimeout
-        ? `Auto-applied after 20 s timeout (${action}) for ${req.truckName}.`
-        : `Human Commander selected ${action.toUpperCase()} for ${req.truckName}.`,
-    },
-    ...prevState.feed,
-  ];
+  const bus = new InTickMessageBus();
+  bus.publishEvent(
+    'dispatcher',
+    'Dispatcher',
+    prevState.simTimeSec,
+    isTimeout
+      ? `Auto-applied after 20 s timeout (${action}) for ${req.truckName}.`
+      : `Human Commander selected ${action.toUpperCase()} for ${req.truckName}.`
+  );
 
   let totalDispatches = prevState.totalDispatches;
   let totalReplans = prevState.totalReplans;
@@ -231,7 +229,7 @@ export function resolveCommanderRequest(
     suppliers,
     orders,
     decisions: newDecisions.slice(0, DECISIONS_MAX_ENTRIES),
-    feed: newFeed.slice(0, FEED_MAX_ENTRIES),
+    feed: bus.toPrependedFeed(prevState.feed),
     totalDispatches,
     totalReplans,
     floodDelayMinutes,

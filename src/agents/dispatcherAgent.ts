@@ -69,7 +69,7 @@ function reconcileProposal(
     geminiCache: ctx.geminiCache,
     decisionCounter: ctx.decisionCounter,
     newDecisions: ctx.newDecisions,
-    pushFeed: (agent, _label, message) => {
+    emitAgentEvent: (agent, _label, message) => {
       if (agent === 'dispatcher') dispatcherText = message;
     },
   });

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import routesSnapshotData from '../../../public/cache/routes.json';
 import weatherSnapshotData from '../../../public/cache/weather_2024-08-31.json';
-import { createInitialSimulationState, stepSimulation } from '../../engine/simulator';
+import {
+  applyInjectedFlood,
+  createInitialSimulationState,
+  stepSimulation,
+} from '../../engine/simulator';
+import { SAVED_FLOOD_SHAPES } from '../../data/floodShapes';
 import type { RouteSnapshot, WeatherSnapshot } from '../../types/domain';
 import { InTickMessageBus } from '../bus';
 import { dispatcherAgent } from '../dispatcherAgent';
@@ -151,5 +156,35 @@ describe('Phase 1-3 Real 4-Agent + In-Tick Message Bus Architecture', () => {
     expect(transfer).toBeDefined();
     expect(transfer?.status).toBe('delivered');
     expect(state.suppliers[0].stock.Water).toBeGreaterThan(beforeShort);
+  });
+
+  it('routes manual flood injection through InTickMessageBus and produces agent-attributed feed messages', () => {
+    let state = createInitialSimulationState();
+    state.runState = 'running';
+    for (let t = 0; t < 330; t += 10) {
+      state = stepSimulation(state, 10, routesSnapshot, weatherSnapshot);
+    }
+
+    const shape = SAVED_FLOOD_SHAPES[0];
+    const beforeFeedLen = state.feed.length;
+    const afterFlood = applyInjectedFlood(
+      state,
+      {
+        id: 'flood_bus_test',
+        name: shape.name,
+        source: 'saved',
+        shapeId: shape.id,
+        polygon: shape.polygon,
+        createdAtSimSec: state.simTimeSec,
+      },
+      routesSnapshot
+    );
+
+    const newEntries = afterFlood.feed.slice(0, afterFlood.feed.length - beforeFeedLen);
+    expect(newEntries.length).toBeGreaterThan(0);
+    expect(
+      newEntries.some((e) => e.agent === 'weather' && e.agentLabel === 'Weather & Hazard')
+    ).toBe(true);
+    expect(newEntries.every((e) => e.id.startsWith('feed_') && e.agentLabel.length > 0)).toBe(true);
   });
 });

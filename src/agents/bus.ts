@@ -1,3 +1,4 @@
+import { FEED_MAX_ENTRIES } from '../config/weights';
 import type { AgentFeedEntry, AgentRole, AgentThreadMessage } from '../types/domain';
 import type { AgentMessage } from './types';
 
@@ -63,6 +64,32 @@ export class InTickMessageBus {
     }));
   }
 
+  /** Publishes a typed bus event from an agent or simulation subsystem. */
+  publishEvent(agent: AgentRole, agentLabel: string, simTimeSec: number, message: string): void {
+    const id = this.nextId(`evt_${agent}`, simTimeSec);
+    if (agent === 'weather') {
+      this.publish({
+        id,
+        kind: 'HazardUpdate',
+        from: 'weather',
+        fromLabel: agentLabel,
+        simTimeSec,
+        peakRainMm: 0,
+        activeFloodCount: 0,
+        summary: message,
+      });
+      return;
+    }
+    this.publish({
+      id,
+      kind: 'OperationalNotice',
+      from: agent,
+      fromLabel: agentLabel,
+      simTimeSec,
+      summary: message,
+    });
+  }
+
   /** Converts recorded bus messages into Agent Negotiation Feed entries. */
   toFeedEntries(feedCounterStart: number): AgentFeedEntry[] {
     let counter = feedCounterStart;
@@ -76,5 +103,11 @@ export class InTickMessageBus {
         message: m.summary,
       };
     });
+  }
+
+  /** Prepends bus feed entries (newest first) onto previous feed entries within FEED_MAX_ENTRIES. */
+  toPrependedFeed(prevFeed: readonly AgentFeedEntry[]): AgentFeedEntry[] {
+    const entries = this.toFeedEntries(prevFeed.length);
+    return [...entries.reverse(), ...prevFeed].slice(0, FEED_MAX_ENTRIES);
   }
 }

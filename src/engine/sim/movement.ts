@@ -162,10 +162,18 @@ function applyDeliverySettlement(params: {
   sites: ReliefSite[];
   orders: ReliefOrder[];
   nextSimTime: number;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }) {
-  const { truck, currentStop, deliveredDest, suppliers, sites, orders, nextSimTime, pushFeed } =
-    params;
+  const {
+    truck,
+    currentStop,
+    deliveredDest,
+    suppliers,
+    sites,
+    orders,
+    nextSimTime,
+    emitAgentEvent,
+  } = params;
   truck.lat = deliveredDest.lat;
   truck.lng = deliveredDest.lng;
   truck.currentLocationId = deliveredDest.id;
@@ -196,7 +204,7 @@ function applyDeliverySettlement(params: {
       ord.status = 'partially_delivered';
     }
   }
-  pushFeed(
+  emitAgentEvent(
     'dispatcher',
     'Dispatcher',
     deliveredDest.isTransfer
@@ -214,7 +222,7 @@ function settleSiteDelivery(params: {
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
   const {
     truck,
@@ -225,7 +233,7 @@ function settleSiteDelivery(params: {
     snapshot,
     activeFloods,
     weatherReadings,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   const currentStop = truck.stops.shift();
   const deliveredDest = findStopDestination(currentStop, orders, sites, suppliers);
@@ -238,7 +246,7 @@ function settleSiteDelivery(params: {
       sites,
       orders,
       nextSimTime,
-      pushFeed,
+      emitAgentEvent,
     });
   }
 
@@ -282,7 +290,7 @@ export function advanceTrucks(params: {
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): number {
   const {
     trucks,
@@ -294,7 +302,7 @@ export function advanceTrucks(params: {
     snapshot,
     activeFloods,
     weatherReadings,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   let trucksCaughtDelta = 0;
 
@@ -334,7 +342,7 @@ export function advanceTrucks(params: {
           snapshot,
           activeFloods,
           weatherReadings,
-          pushFeed,
+          emitAgentEvent,
         });
       }
     }

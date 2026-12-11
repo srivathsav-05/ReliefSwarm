@@ -1,3 +1,4 @@
+import { InTickMessageBus } from '../../agents/bus';
 import {
   GPS_DROPOUT_DURATION_SIM_SEC,
   GPS_REPORT_INTERVAL_SIM_SEC,
@@ -24,18 +25,18 @@ export function triggerGpsDropout(prevState: SimulationState, truckId?: string):
 
   target.gpsDropoutUntilSimSec = prevState.simTimeSec + GPS_DROPOUT_DURATION_SIM_SEC;
 
-  const entry: AgentFeedEntry = {
-    id: `feed_gps_${prevState.feed.length + 1}_${Math.round(prevState.simTimeSec)}`,
-    simTimeSec: prevState.simTimeSec,
-    agent: 'route',
-    agentLabel: 'Route Safety',
-    message: `GPS dropout injected on ${target.name} for 10 sim min (telemetry paused until ${formatSimTime(target.gpsDropoutUntilSimSec)}).`,
-  };
+  const bus = new InTickMessageBus();
+  bus.publishEvent(
+    'route',
+    'Route Safety',
+    prevState.simTimeSec,
+    `GPS dropout injected on ${target.name} for 10 sim min (telemetry paused until ${formatSimTime(target.gpsDropoutUntilSimSec)}).`
+  );
 
   return {
     ...prevState,
     trucks,
-    feed: [entry, ...prevState.feed].slice(0, 100),
+    feed: bus.toPrependedFeed(prevState.feed),
   };
 }
 
@@ -46,9 +47,10 @@ export function updateTelemetry(params: {
   trucks: Truck[];
   weatherSnapshot: WeatherSnapshot | null;
   liveWeatherReadings: WeatherHazardReading[] | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { weatherReadings: WeatherHazardReading[]; lastWeatherPollSimSec: number } {
-  const { prevState, nextSimTime, trucks, weatherSnapshot, liveWeatherReadings, pushFeed } = params;
+  const { prevState, nextSimTime, trucks, weatherSnapshot, liveWeatherReadings, emitAgentEvent } =
+    params;
 
   let lastWeatherPollSimSec = prevState.lastWeatherPollSimSec;
   const shouldPollWeather =
@@ -64,7 +66,7 @@ export function updateTelemetry(params: {
   if (shouldPollWeather && weatherReadings.length > 0) {
     lastWeatherPollSimSec = nextSimTime;
     const maxPt = weatherReadings.reduce((a, b) => (b.precipitationMm > a.precipitationMm ? b : a));
-    pushFeed(
+    emitAgentEvent(
       'weather',
       'Weather & Hazard',
       `Rainfall poll (10m interval): peak ${maxPt.precipitationMm.toFixed(1)} mm/h at ${maxPt.pointName} (risk ${maxPt.risk.toFixed(2)}).`

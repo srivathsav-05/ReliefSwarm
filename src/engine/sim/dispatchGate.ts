@@ -29,7 +29,7 @@ function enqueueCommanderDispatch(params: {
   nextSimTime: number;
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
   const {
     item,
@@ -41,7 +41,7 @@ function enqueueCommanderDispatch(params: {
     nextSimTime,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   item.truck.status = 'holding';
   item.truck.resumeStatus = 'en_route_supplier';
@@ -88,7 +88,7 @@ function enqueueCommanderDispatch(params: {
       : 'approve',
     advisoryText,
   });
-  pushFeed(
+  emitAgentEvent(
     'dispatcher',
     'Dispatcher',
     `Held ${item.truck.name} for Human Commander (${reason}, 20 s timer).`
@@ -104,7 +104,7 @@ function applyAutonomousDispatch(params: {
   geminiCache: GeminiCacheSnapshot | null;
   decisionCounter: number;
   newDecisions: DecisionCard[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): number {
   const {
     item,
@@ -114,7 +114,7 @@ function applyAutonomousDispatch(params: {
     nextSimTime,
     geminiCache,
     newDecisions,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   const toSupRoute = item.primaryCandidate.toSupplierRoute;
   item.truck.status = 'en_route_supplier';
@@ -154,7 +154,7 @@ function applyAutonomousDispatch(params: {
       geminiCache,
     }),
   });
-  pushFeed(
+  emitAgentEvent(
     'dispatcher',
     'Dispatcher',
     `Dispatched ${item.truck.name} (ETA ${chosenAlt.etaMinutes.toFixed(1)} min, confidence ${confidence.total.toFixed(2)}) -> auto-approved.`
@@ -167,14 +167,14 @@ function emitTriageAndRouteFeed(
   chosenAlt: DecisionAlternative,
   activeFloods: ActiveFlood[],
   weatherReadings: WeatherHazardReading[],
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void
 ): void {
-  pushFeed(
+  emitAgentEvent(
     'triage',
     'Supply & Triage',
     `${item.truck.name} -> ${chosenAlt.siteName} (${chosenAlt.siteTier}, ${chosenAlt.quantity} ${chosenAlt.item} reserved at ${chosenAlt.supplierName}, siteValue ${chosenAlt.siteValue.toFixed(2)}).`
   );
-  pushFeed(
+  emitAgentEvent(
     'route',
     'Route Safety',
     item.primaryCandidate.crossesHighRiskZone
@@ -223,7 +223,7 @@ export function finalizeTruckDispatch(params: {
   geminiCache: GeminiCacheSnapshot | null;
   decisionCounter: number;
   newDecisions: DecisionCard[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { autonomousDelta: number; dispatchesDelta: number; decisionCounter: number } {
   const {
     item,
@@ -235,7 +235,7 @@ export function finalizeTruckDispatch(params: {
     commanderQueue,
     geminiCache,
     newDecisions,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   const chosenAlt = item.primaryCandidate.alt;
   const unclaimed = item.allOptions
@@ -257,7 +257,7 @@ export function finalizeTruckDispatch(params: {
     lastWeatherPollSimSec,
   });
 
-  emitTriageAndRouteFeed(item, chosenAlt, activeFloods, weatherReadings, pushFeed);
+  emitTriageAndRouteFeed(item, chosenAlt, activeFloods, weatherReadings, emitAgentEvent);
 
   if (
     gpsDropoutActive ||
@@ -274,7 +274,7 @@ export function finalizeTruckDispatch(params: {
       nextSimTime,
       commanderQueue,
       geminiCache,
-      pushFeed,
+      emitAgentEvent,
     });
     return { autonomousDelta: 0, dispatchesDelta: 0, decisionCounter: params.decisionCounter };
   }
@@ -288,7 +288,7 @@ export function finalizeTruckDispatch(params: {
     geminiCache,
     decisionCounter: params.decisionCounter,
     newDecisions,
-    pushFeed,
+    emitAgentEvent,
   });
   return { autonomousDelta: 1, dispatchesDelta: 1, decisionCounter: nextCounter };
 }

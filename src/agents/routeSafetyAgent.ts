@@ -20,7 +20,7 @@ export const routeSafetyAgent: Agent = {
       snapshot: ctx.snapshot,
       activeFloods: ctx.activeFloods,
       weatherReadings: ctx.weatherReadings,
-      pushFeed: (agent, agentLabel, message) => {
+      emitAgentEvent: (agent, agentLabel, message) => {
         out.push({
           id: `blk_${out.length + 1}_${Math.round(ctx.nextSimTime)}`,
           kind: 'OperationalNotice',

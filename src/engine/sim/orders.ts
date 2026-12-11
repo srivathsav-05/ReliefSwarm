@@ -1,3 +1,4 @@
+import { InTickMessageBus } from '../../agents/bus';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -44,19 +45,19 @@ export function addAdHocOrder(
     assignedSupplierId: null,
   };
 
-  const feedEntry: AgentFeedEntry = {
-    id: `feed_intake_${prevState.feed.length + 1}_${Math.round(createdAt)}`,
-    simTimeSec: createdAt,
-    agent: 'triage',
-    agentLabel: 'Supply & Triage',
-    message: `Intake (${parsed.source}): ${site.name} (${site.tier}) requests ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''}).`,
-  };
+  const bus = new InTickMessageBus();
+  bus.publishEvent(
+    'triage',
+    'Supply & Triage',
+    createdAt,
+    `Intake (${parsed.source}): ${site.name} (${site.tier}) requests ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''}).`
+  );
 
   return {
     ...prevState,
     sites,
     orders: [...prevState.orders, newOrder],
-    feed: [feedEntry, ...prevState.feed].slice(0, 100),
+    feed: bus.toPrependedFeed(prevState.feed),
   };
 }
 
@@ -71,7 +72,7 @@ export function triggerScheduledRequests(params: {
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
   const {
     scenarioRequests,
@@ -83,7 +84,7 @@ export function triggerScheduledRequests(params: {
     snapshot,
     activeFloods,
     weatherReadings,
-    pushFeed,
+    emitAgentEvent,
   } = params;
 
   for (const req of scenarioRequests) {
@@ -120,13 +121,13 @@ export function triggerScheduledRequests(params: {
           ...(blockingName ? { blockedReason: `cut off by ${blockingName}` } : {}),
         });
 
-        pushFeed(
+        emitAgentEvent(
           'triage',
           'Supply & Triage',
           `New order ${orderId}: ${site.name} (${site.tier}) requests ${req.quantity} ${req.item}.`
         );
         if (blockingName) {
-          pushFeed(
+          emitAgentEvent(
             'dispatcher',
             'Dispatcher',
             `Order ${orderId} (${site.name}) marked blocked: cut off by ${blockingName}.`

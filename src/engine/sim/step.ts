@@ -4,7 +4,7 @@ import { routeSafetyAgent } from '../../agents/routeSafetyAgent';
 import { supplyTriageAgent } from '../../agents/supplyTriageAgent';
 import type { Agent, AgentTickContext } from '../../agents/types';
 import { weatherHazardAgent } from '../../agents/weatherHazardAgent';
-import { DECISIONS_MAX_ENTRIES, FEED_MAX_ENTRIES } from '../../config/weights';
+import { DECISIONS_MAX_ENTRIES } from '../../config/weights';
 import { SCENARIO_REQUESTS } from '../../data/vijayawada';
 import type {
   GeminiCacheSnapshot,
@@ -74,8 +74,6 @@ export function stepSimulation(
     bus.publishAll(produced);
   }
 
-  const newFeed = bus.toFeedEntries(prevState.feed.length);
-
   return {
     ...prevState,
     simTimeSec: nextSimTime,
@@ -92,7 +90,7 @@ export function stepSimulation(
       0,
       DECISIONS_MAX_ENTRIES
     ),
-    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, FEED_MAX_ENTRIES),
+    feed: bus.toPrependedFeed(prevState.feed),
     lastUpdateSimSec: nextSimTime,
     autonomousDispatches: prevState.autonomousDispatches + ctx.autonomousDelta,
     totalDispatches: prevState.totalDispatches + ctx.dispatchesDelta,

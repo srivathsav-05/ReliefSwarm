@@ -1,4 +1,4 @@
-import { FEED_MAX_ENTRIES } from '../../config/weights';
+import { InTickMessageBus } from '../../agents/bus';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -102,7 +102,7 @@ function markCutOffOrdersAfterFlood(
   prevState: SimulationState,
   snapshot: RouteSnapshot | null,
   activeFloods: ActiveFlood[],
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void
 ): void {
   for (const ord of orders) {
     const unreserved = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
@@ -120,7 +120,7 @@ function markCutOffOrdersAfterFlood(
     if (blockingName) {
       ord.status = 'blocked';
       ord.blockedReason = `cut off by ${blockingName}`;
-      pushFeed(
+      emitAgentEvent(
         'dispatcher',
         'Dispatcher',
         `Order ${ord.id} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
@@ -138,7 +138,7 @@ function rerouteAffectedTrucks(params: {
   onlineOverrides?: Map<string, { status: 'rerouted' | 'blocked'; option: RouteOption | null }>;
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { replanDelta: number; delayDeltaMin: number } {
   const {
     trucks,
@@ -149,7 +149,7 @@ function rerouteAffectedTrucks(params: {
     onlineOverrides,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   } = params;
   let replanDelta = 0;
   let delayDeltaMin = 0;
@@ -177,7 +177,7 @@ function rerouteAffectedTrucks(params: {
         origRemainingMin,
         commanderQueue,
         geminiCache,
-        pushFeed,
+        emitAgentEvent,
       });
       continue;
     }
@@ -190,7 +190,7 @@ function rerouteAffectedTrucks(params: {
       origRemainingMin,
       commanderQueue,
       geminiCache,
-      pushFeed,
+      emitAgentEvent,
     });
     replanDelta += delta.replanDelta;
     delayDeltaMin += delta.delayDeltaMin;
@@ -218,17 +218,11 @@ export function applyInjectedFlood(
       : { ...o }
   );
   const commanderQueue = [...prevState.commanderQueue];
-  const newFeed: AgentFeedEntry[] = [];
-  const pushFeed = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
-    newFeed.push({
-      id: `feed_flood_${prevState.feed.length + newFeed.length + 1}_${Math.round(prevState.simTimeSec)}`,
-      simTimeSec: prevState.simTimeSec,
-      agent,
-      agentLabel,
-      message,
-    });
+  const bus = new InTickMessageBus();
+  const emitAgentEvent = (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => {
+    bus.publishEvent(agent, agentLabel, prevState.simTimeSec, message);
   };
-  pushFeed(
+  emitAgentEvent(
     'weather',
     'Weather & Hazard',
     `Flood polygon active: ${flood.name} (${flood.source}). Scanning all truck routes.`
@@ -242,9 +236,9 @@ export function applyInjectedFlood(
     onlineOverrides,
     commanderQueue,
     geminiCache,
-    pushFeed,
+    emitAgentEvent,
   });
-  markCutOffOrdersAfterFlood(orders, prevState, snapshot, activeFloods, pushFeed);
+  markCutOffOrdersAfterFlood(orders, prevState, snapshot, activeFloods, emitAgentEvent);
   return {
     ...prevState,
     activeFloods,
@@ -253,6 +247,6 @@ export function applyInjectedFlood(
     commanderQueue,
     totalReplans: prevState.totalReplans + delta.replanDelta,
     floodDelayMinutes: Number((prevState.floodDelayMinutes + delta.delayDeltaMin).toFixed(1)),
-    feed: [...newFeed.reverse(), ...prevState.feed].slice(0, FEED_MAX_ENTRIES),
+    feed: bus.toPrependedFeed(prevState.feed),
   };
 }

@@ -32,9 +32,10 @@ export function markBlockedOrders(params: {
   snapshot: RouteSnapshot | null;
   activeFloods: ActiveFlood[];
   weatherReadings: WeatherHazardReading[];
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
-  const { orders, sites, suppliers, snapshot, activeFloods, weatherReadings, pushFeed } = params;
+  const { orders, sites, suppliers, snapshot, activeFloods, weatherReadings, emitAgentEvent } =
+    params;
   if (activeFloods.length === 0) return;
   for (const ord of orders) {
     const unreserved = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
@@ -51,7 +52,7 @@ export function markBlockedOrders(params: {
       if (blockingName) {
         ord.status = 'blocked';
         ord.blockedReason = `cut off by ${blockingName}`;
-        pushFeed(
+        emitAgentEvent(
           'dispatcher',
           'Dispatcher',
           `Order ${ord.id} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
@@ -318,7 +319,7 @@ export function planIdleTruckDispatches(params: {
   commanderQueue: CommanderRequest[];
   geminiCache: GeminiCacheSnapshot | null;
   decisionCounterStart: number;
-  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+  emitAgentEvent: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): { newDecisions: DecisionCard[]; autonomousDelta: number; dispatchesDelta: number } {
   const { assignedPlans, claimedOrderIndices } = buildAssignedTruckPlans(params);
   const newDecisions: DecisionCard[] = [];
@@ -338,7 +339,7 @@ export function planIdleTruckDispatches(params: {
       geminiCache: params.geminiCache,
       decisionCounter,
       newDecisions,
-      pushFeed: params.pushFeed,
+      emitAgentEvent: params.emitAgentEvent,
     });
     autonomousDelta += res.autonomousDelta;
     dispatchesDelta += res.dispatchesDelta;
