@@ -93,6 +93,8 @@ export interface Truck {
 
 export interface ReliefOrder {
   id: string;
+  orderKind?: 'site_delivery' | 'supplier_transfer';
+  targetSupplierId?: string;
   siteId: string;
   siteName: string;
   siteTier: SiteTier;

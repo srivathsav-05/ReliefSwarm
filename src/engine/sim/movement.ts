@@ -41,6 +41,57 @@ function stepEnRouteSupplier(
   return caught;
 }
 
+function findStopDestination(
+  stop: Truck['stops'][number] | undefined,
+  orders: ReliefOrder[],
+  sites: ReliefSite[],
+  suppliers: RegionalSupplier[]
+): { id: string; name: string; lat: number; lng: number; isTransfer: boolean } | undefined {
+  if (!stop) return undefined;
+  const ord = orders.find((o) => o.id === stop.orderId);
+  if (ord?.orderKind === 'supplier_transfer') {
+    const sup = suppliers.find((s) => s.id === stop.siteId);
+    return sup
+      ? { id: sup.id, name: sup.name, lat: sup.lat, lng: sup.lng, isTransfer: true }
+      : undefined;
+  }
+  const site = sites.find((s) => s.id === stop.siteId);
+  return site
+    ? { id: site.id, name: site.name, lat: site.lat, lng: site.lng, isTransfer: false }
+    : undefined;
+}
+
+function selectStopLeg(
+  snapshot: RouteSnapshot | null,
+  from: { id: string; lat: number; lng: number },
+  to: { id: string; lat: number; lng: number; isTransfer: boolean },
+  activeFloods: ActiveFlood[],
+  weatherReadings: WeatherHazardReading[]
+) {
+  return (
+    selectSafeRouteOption(
+      snapshot,
+      from.id,
+      to.id,
+      { lat: from.lat, lng: from.lng },
+      { lat: to.lat, lng: to.lng },
+      activeFloods,
+      weatherReadings
+    ) ??
+    (to.isTransfer
+      ? selectSafeRouteOption(
+          null,
+          from.id,
+          to.id,
+          { lat: from.lat, lng: from.lng },
+          { lat: to.lat, lng: to.lng },
+          activeFloods,
+          weatherReadings
+        )
+      : null)
+  );
+}
+
 function stepLoadingTruck(params: {
   truck: Truck;
   suppliers: RegionalSupplier[];
@@ -81,19 +132,9 @@ function stepLoadingTruck(params: {
   }
 
   const firstStop = truck.stops[0];
-  const site = firstStop && sup ? sites.find((s) => s.id === firstStop.siteId) : undefined;
+  const site = sup ? findStopDestination(firstStop, orders, sites, suppliers) : undefined;
   const leg =
-    sup && site
-      ? selectSafeRouteOption(
-          snapshot,
-          sup.id,
-          site.id,
-          { lat: sup.lat, lng: sup.lng },
-          { lat: site.lat, lng: site.lng },
-          activeFloods,
-          weatherReadings
-        )
-      : null;
+    sup && site ? selectStopLeg(snapshot, sup, site, activeFloods, weatherReadings) : null;
   if (sup && site && leg) {
     truck.status = 'en_route_site';
     truck.activeLeg = {
@@ -113,8 +154,60 @@ function stepLoadingTruck(params: {
   truck.status = 'idle';
 }
 
+function applyDeliverySettlement(params: {
+  truck: Truck;
+  currentStop: Truck['stops'][number];
+  deliveredDest: NonNullable<ReturnType<typeof findStopDestination>>;
+  suppliers: RegionalSupplier[];
+  sites: ReliefSite[];
+  orders: ReliefOrder[];
+  nextSimTime: number;
+  pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
+}) {
+  const { truck, currentStop, deliveredDest, suppliers, sites, orders, nextSimTime, pushFeed } =
+    params;
+  truck.lat = deliveredDest.lat;
+  truck.lng = deliveredDest.lng;
+  truck.currentLocationId = deliveredDest.id;
+  const deliveredQty = Math.min(currentStop.quantity, truck.cargo[currentStop.item]);
+  truck.cargo[currentStop.item] = Math.max(0, truck.cargo[currentStop.item] - deliveredQty);
+  if (deliveredDest.isTransfer) {
+    const destSup = suppliers.find((s) => s.id === deliveredDest.id);
+    if (destSup) destSup.stock[currentStop.item] += deliveredQty;
+  } else {
+    const deliveredSite = sites.find((s) => s.id === deliveredDest.id);
+    if (deliveredSite) {
+      deliveredSite.delivered[currentStop.item] += deliveredQty;
+      deliveredSite.needs[currentStop.item] = Math.max(
+        0,
+        deliveredSite.needs[currentStop.item] - deliveredQty
+      );
+    }
+  }
+  truck.deliveriesCompleted += 1;
+  const ord = orders.find((o) => o.id === currentStop.orderId);
+  if (ord) {
+    ord.fulfilledQuantity += deliveredQty;
+    ord.reservedQuantity = Math.max(0, ord.reservedQuantity - currentStop.quantity);
+    if (ord.fulfilledQuantity >= ord.quantity) {
+      ord.status = 'delivered';
+      ord.deliveredAtSimSec = nextSimTime;
+    } else if (ord.status !== 'blocked') {
+      ord.status = 'partially_delivered';
+    }
+  }
+  pushFeed(
+    'dispatcher',
+    'Dispatcher',
+    deliveredDest.isTransfer
+      ? `${truck.name} completed transfer of ${deliveredQty} ${currentStop.item} to ${deliveredDest.name}.`
+      : `${truck.name} delivered ${deliveredQty} ${currentStop.item} to ${deliveredDest.name}.`
+  );
+}
+
 function settleSiteDelivery(params: {
   truck: Truck;
+  suppliers: RegionalSupplier[];
   sites: ReliefSite[];
   orders: ReliefOrder[];
   nextSimTime: number;
@@ -123,64 +216,48 @@ function settleSiteDelivery(params: {
   weatherReadings: WeatherHazardReading[];
   pushFeed: (agent: AgentFeedEntry['agent'], agentLabel: string, message: string) => void;
 }): void {
-  const { truck, sites, orders, nextSimTime, snapshot, activeFloods, weatherReadings, pushFeed } =
-    params;
+  const {
+    truck,
+    suppliers,
+    sites,
+    orders,
+    nextSimTime,
+    snapshot,
+    activeFloods,
+    weatherReadings,
+    pushFeed,
+  } = params;
   const currentStop = truck.stops.shift();
-  const deliveredSite = currentStop ? sites.find((s) => s.id === currentStop.siteId) : undefined;
-  if (currentStop && deliveredSite) {
-    truck.lat = deliveredSite.lat;
-    truck.lng = deliveredSite.lng;
-    truck.currentLocationId = deliveredSite.id;
-    const deliveredQty = Math.min(currentStop.quantity, truck.cargo[currentStop.item]);
-    truck.cargo[currentStop.item] = Math.max(0, truck.cargo[currentStop.item] - deliveredQty);
-    deliveredSite.delivered[currentStop.item] += deliveredQty;
-    deliveredSite.needs[currentStop.item] = Math.max(
-      0,
-      deliveredSite.needs[currentStop.item] - deliveredQty
-    );
-    truck.deliveriesCompleted += 1;
-
-    const ord = orders.find((o) => o.id === currentStop.orderId);
-    if (ord) {
-      ord.fulfilledQuantity += deliveredQty;
-      ord.reservedQuantity = Math.max(0, ord.reservedQuantity - currentStop.quantity);
-      if (ord.fulfilledQuantity >= ord.quantity) {
-        ord.status = 'delivered';
-        ord.deliveredAtSimSec = nextSimTime;
-      } else if (ord.status !== 'blocked') {
-        ord.status = 'partially_delivered';
-      }
-    }
-    pushFeed(
-      'dispatcher',
-      'Dispatcher',
-      `${truck.name} delivered ${deliveredQty} ${currentStop.item} to ${deliveredSite.name}.`
-    );
+  const deliveredDest = findStopDestination(currentStop, orders, sites, suppliers);
+  if (currentStop && deliveredDest) {
+    applyDeliverySettlement({
+      truck,
+      currentStop,
+      deliveredDest,
+      suppliers,
+      sites,
+      orders,
+      nextSimTime,
+      pushFeed,
+    });
   }
 
   const nextStop = truck.stops[0];
-  const nextSite =
-    nextStop && deliveredSite ? sites.find((s) => s.id === nextStop.siteId) : undefined;
+  const nextSite = deliveredDest
+    ? findStopDestination(nextStop, orders, sites, suppliers)
+    : undefined;
   const leg =
-    deliveredSite && nextSite
-      ? selectSafeRouteOption(
-          snapshot,
-          deliveredSite.id,
-          nextSite.id,
-          { lat: deliveredSite.lat, lng: deliveredSite.lng },
-          { lat: nextSite.lat, lng: nextSite.lng },
-          activeFloods,
-          weatherReadings
-        )
+    deliveredDest && nextSite
+      ? selectStopLeg(snapshot, deliveredDest, nextSite, activeFloods, weatherReadings)
       : null;
-  if (deliveredSite && nextSite && leg) {
+  if (deliveredDest && nextSite && leg) {
     truck.status = 'en_route_site';
     truck.activeLeg = {
       kind: 'to_site',
-      fromLabel: deliveredSite.name,
+      fromLabel: deliveredDest.name,
       toLabel: nextSite.name,
       targetId: nextSite.id,
-      routeKey: makePairKey(deliveredSite.id, nextSite.id),
+      routeKey: makePairKey(deliveredDest.id, nextSite.id),
       variantIndex: leg.variantIndex,
       geometry: leg.option.geometry,
       totalDurationSec: leg.option.durationSec,
@@ -250,6 +327,7 @@ export function advanceTrucks(params: {
       if (progress >= 1) {
         settleSiteDelivery({
           truck,
+          suppliers,
           sites,
           orders,
           nextSimTime,

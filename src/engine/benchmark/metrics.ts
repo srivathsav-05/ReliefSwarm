@@ -61,6 +61,7 @@ export function computeRunMetrics(
   const deliveryDurationsMin: number[] = [];
 
   for (const o of orders) {
+    if (o.orderKind === 'supplier_transfer') continue;
     const w = TIER_WEIGHTS[o.siteTier];
     weightedDelivered += Math.min(o.fulfilledQuantity, o.quantity) * w;
     weightedTotal += o.quantity * w;
@@ -70,12 +71,13 @@ export function computeRunMetrics(
       deliveryDurationsMin.push((o.deliveredAtSimSec - o.createdAtSimSec) / 60);
     }
   }
+  const siteOrderCount = orders.filter((o) => o.orderKind !== 'supplier_transfer').length;
 
   return {
     priorityWeightedDeliveredPct:
       weightedTotal > 0 ? Number(((weightedDelivered / weightedTotal) * 100).toFixed(1)) : 0,
     requestsFulfilledPct:
-      orders.length > 0 ? Number(((fulfilledCount / orders.length) * 100).toFixed(1)) : 0,
+      siteOrderCount > 0 ? Number(((fulfilledCount / siteOrderCount) * 100).toFixed(1)) : 0,
     hospitalTimeToFirstAidMin:
       hospitalWindow.firstOrderAt !== null && hospitalWindow.firstDeliveryAt !== null
         ? Number(((hospitalWindow.firstDeliveryAt - hospitalWindow.firstOrderAt) / 60).toFixed(1))

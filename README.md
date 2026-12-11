@@ -62,13 +62,13 @@ flowchart LR
 
 | Metric                           | Normal Dispatch      | Greedy Priority      | ReliefSwarm              |
 | -------------------------------- | -------------------- | -------------------- | ------------------------ |
-| Priority-weighted need delivered | 65.4% (49.0 to 73.0) | 62.5% (53.2 to 69.1) | **73.9%** (65.1 to 82.1) |
-| Requests fulfilled               | **61.5%** (45 to 70) | 51.3% (40 to 60)     | 54.0% (45 to 65)         |
-| Average delivery time            | 41.4 min             | 38.4 min             | **35.2 min**             |
+| Priority-weighted need delivered | 65.4% (49.0 to 73.0) | 62.5% (53.2 to 69.1) | **73.9%** (65.2 to 82.1) |
+| Requests fulfilled               | **61.5%** (45 to 70) | 51.3% (40 to 60)     | 54.3% (45 to 65)         |
+| Average delivery time            | 41.4 min             | 38.4 min             | **35.5 min**             |
 | Minutes lost to floods           | 31.8                 | 151.2                | **5.6**                  |
 | Trucks caught in a flood         | 1.8                  | 8.4                  | **0**                    |
 | Wasted trips                     | 1.8                  | 8.4                  | **0**                    |
-| Autonomous dispatches            | n/a                  | n/a                  | 90.2% (64 to 100)        |
+| Autonomous dispatches            | n/a                  | n/a                  | 90.4% (64 to 100)        |
 
 ReliefSwarm fulfils fewer separate requests than Normal Dispatch on purpose: under scarcity it fills the most critical needs (hospitals, vulnerable shelters) instead of spreading stock thinly across every request.
 
@@ -79,7 +79,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 88 tests across 11 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
+npm test             # 89 tests across 11 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run lint
@@ -91,7 +91,7 @@ npm run build
 
 - **ESLint** (`eslint.config.js`): enforces `max-lines` (400), `max-lines-per-function` (80), `complexity` (15), `@typescript-eslint/no-explicit-any`, `no-console` (warn/error only), `eqeqeq`, and `prefer-const`, plus `react-hooks` and `jsx-a11y`.
 - **Prettier**: checked in CI with `npm run format:check`.
-- **Tests**: 88 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
+- **Tests**: 89 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
 - **CI**: `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` on every push and pull request.
 
 Optional keys for Online mode and re-fetching snapshots (copy `.env.example` to `.env`):

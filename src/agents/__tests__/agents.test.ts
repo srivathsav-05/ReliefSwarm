@@ -134,4 +134,22 @@ describe('Phase 1-3 Real 4-Agent + In-Tick Message Bus Architecture', () => {
     expect(escalations.length).toBe(vetos.length);
     expect(ctx.commanderQueue.length).toBe(vetos.length);
   });
+
+  it('creates and completes a supplier transfer order when one supplier is short and another has surplus', () => {
+    let state = createInitialSimulationState();
+    state.runState = 'running';
+    state.simTimeSec = 600;
+    state.suppliers[0].stock.Water = 10;
+    state.suppliers[1].stock.Water = 180;
+    const beforeShort = state.suppliers[0].stock.Water;
+
+    for (let i = 0; i < 360; i++) {
+      state = stepSimulation(state, 10, routesSnapshot, weatherSnapshot, null, null, []);
+    }
+
+    const transfer = state.orders.find((o) => o.orderKind === 'supplier_transfer');
+    expect(transfer).toBeDefined();
+    expect(transfer?.status).toBe('delivered');
+    expect(state.suppliers[0].stock.Water).toBeGreaterThan(beforeShort);
+  });
 });

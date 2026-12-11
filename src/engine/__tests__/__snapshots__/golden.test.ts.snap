@@ -205,12 +205,12 @@ exports[`Golden regression snapshots (pure refactor safety net) > (b) matches 30
   {
     "autonomyPct": {
       "max": 100,
-      "mean": 90.2,
+      "mean": 90.4,
       "min": 64,
     },
     "avgDeliveryTimeMin": {
       "max": 44.9,
-      "mean": 35.2,
+      "mean": 35.5,
       "min": 25.4,
     },
     "floodDelayMinutes": {
@@ -228,11 +228,11 @@ exports[`Golden regression snapshots (pure refactor safety net) > (b) matches 30
     "priorityWeightedDeliveredPct": {
       "max": 82.1,
       "mean": 73.9,
-      "min": 65.1,
+      "min": 65.2,
     },
     "requestsFulfilledPct": {
       "max": 65,
-      "mean": 54,
+      "mean": 54.3,
       "min": 45,
     },
     "totalReplans": {

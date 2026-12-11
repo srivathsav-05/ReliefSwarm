@@ -27,7 +27,8 @@ export function OrderRow({ order }: { order: ReliefOrder }) {
       </div>
       <div className="flex items-center justify-between text-body-sm text-on-surface-muted">
         <span>
-          {order.siteTier} | {order.item}: {order.fulfilledQuantity}/{order.quantity}
+          {order.orderKind === 'supplier_transfer' ? 'Transfer' : order.siteTier} | {order.item}:{' '}
+          {order.fulfilledQuantity}/{order.quantity}
           {order.reservedQuantity > 0 ? ` (${order.reservedQuantity} in flight)` : ''}
         </span>
         <span className="font-mono text-mono-sm text-on-surface">

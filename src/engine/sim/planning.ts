@@ -213,6 +213,7 @@ function collectIdleTruckAndOpenOrderIndices(trucks: Truck[], orders: ReliefOrde
   });
   const openOrderIndices: number[] = [];
   orders.forEach((o, idx) => {
+    if (o.orderKind === 'supplier_transfer') return;
     const unreserved = o.quantity - o.fulfilledQuantity - o.reservedQuantity;
     const isOpen =
       o.status === 'created' ||
