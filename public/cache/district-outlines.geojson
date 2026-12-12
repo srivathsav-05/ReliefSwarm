@@ -1,0 +1,51 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Vijayawada / NTR District (Offline Outline)",
+        "district": "NTR / Krishna"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [80.48, 16.40],
+            [80.54, 16.38],
+            [80.66, 16.39],
+            [80.78, 16.44],
+            [80.82, 16.52],
+            [80.77, 16.63],
+            [80.64, 16.66],
+            [80.52, 16.61],
+            [80.47, 16.50],
+            [80.48, 16.40]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "SPSR Nellore Coastal Belt (Offline Outline)",
+        "district": "SPSR Nellore"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [79.75, 14.18],
+            [80.02, 14.16],
+            [80.22, 14.32],
+            [80.20, 14.62],
+            [80.08, 14.88],
+            [79.82, 14.86],
+            [79.72, 14.55],
+            [79.75, 14.18]
+          ]
+        ]
+      }
+    }
+  ]
+}

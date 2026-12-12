@@ -11,6 +11,7 @@ import type {
   SimulationState,
   WeatherHazardReading,
 } from '../../types/domain';
+import { formatOrderLabel } from '../../ui/labels';
 import { findBlockingFloodNameForSite } from './routing';
 import { cloneSite } from './state';
 
@@ -124,13 +125,13 @@ export function triggerScheduledRequests(params: {
         emitAgentEvent(
           'triage',
           'Supply & Triage',
-          `New order ${orderId}: ${site.name} (${site.tier}) requests ${req.quantity} ${req.item}.`
+          `New ${formatOrderLabel(orderId).toLowerCase()}: ${site.name} (${site.tier}) requests ${req.quantity} ${req.item}.`
         );
         if (blockingName) {
           emitAgentEvent(
             'dispatcher',
             'Dispatcher',
-            `Order ${orderId} (${site.name}) marked blocked: cut off by ${blockingName}.`
+            `${formatOrderLabel(orderId)} (${site.name}) marked blocked: cut off by ${blockingName}.`
           );
         }
       }

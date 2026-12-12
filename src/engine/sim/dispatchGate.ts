@@ -19,10 +19,62 @@ import {
 
 export { evaluateTruckOrderOption, type AssignedTruckPlan, type CandidateTrip };
 
+function buildCommanderAdvisory(params: {
+  truckName: string;
+  crossesHighRiskZone: boolean;
+  gpsDropoutActive: boolean;
+  gpsAgeMin: number;
+  dataFreshness: number;
+  confidenceTotal: number;
+  geminiCache: GeminiCacheSnapshot | null;
+}): { reason: string; advisoryText: string } {
+  const {
+    truckName,
+    crossesHighRiskZone,
+    gpsDropoutActive,
+    gpsAgeMin,
+    dataFreshness,
+    confidenceTotal,
+    geminiCache,
+  } = params;
+  if (gpsDropoutActive) {
+    return {
+      reason: `GPS dropout on ${truckName} (stale ${gpsAgeMin.toFixed(1)}m)`,
+      advisoryText: `${truckName} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`,
+    };
+  }
+  if (crossesHighRiskZone) {
+    return {
+      reason: 'Route crosses high-risk rainfall zone',
+      advisoryText:
+        geminiCache?.advisories.high_risk ??
+        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.',
+    };
+  }
+  return {
+    reason: `Low confidence (${confidenceTotal.toFixed(2)} < 0.75)`,
+    advisoryText:
+      geminiCache?.advisories.low_confidence ??
+      `Confidence ${confidenceTotal.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${truckName}.`,
+  };
+}
+
+function buildRerouteFields(rerouteCandidate: CandidateTrip | null) {
+  return {
+    rerouteOption: rerouteCandidate?.alt ?? null,
+    rerouteGeometry: rerouteCandidate?.toSiteRoute.option.geometry,
+    rerouteDurationSec: rerouteCandidate?.toSiteRoute.option.durationSec,
+    rerouteVariantIndex: rerouteCandidate?.toSiteRoute.variantIndex,
+    rerouteToSupplierGeometry: rerouteCandidate?.toSupplierRoute.option.geometry,
+    rerouteToSupplierDurationSec: rerouteCandidate?.toSupplierRoute.option.durationSec,
+    rerouteToSupplierVariantIndex: rerouteCandidate?.toSupplierRoute.variantIndex,
+  };
+}
+
 function enqueueCommanderDispatch(params: {
   item: AssignedTruckPlan;
   chosenAlt: DecisionAlternative;
-  unclaimedAlternatives: DecisionAlternative[];
+  unclaimedCandidates: CandidateTrip[];
   confidence: ReturnType<typeof computeConfidence>;
   dataFreshness: number;
   gpsDropoutActive: boolean;
@@ -34,7 +86,7 @@ function enqueueCommanderDispatch(params: {
   const {
     item,
     chosenAlt,
-    unclaimedAlternatives,
+    unclaimedCandidates,
     confidence,
     dataFreshness,
     gpsDropoutActive,
@@ -46,21 +98,23 @@ function enqueueCommanderDispatch(params: {
   item.truck.status = 'holding';
   item.truck.resumeStatus = 'en_route_supplier';
 
-  const rerouteAlt =
-    unclaimedAlternatives.find((a) => a.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes) ?? null;
+  const rerouteCandidate =
+    unclaimedCandidates.find(
+      (c) =>
+        c.alt.riskPenaltyMinutes < chosenAlt.riskPenaltyMinutes &&
+        c.toSiteRoute.option.geometry.length > 0 &&
+        c.toSupplierRoute.option.geometry.length > 0
+    ) ?? null;
   const gpsAgeMin = Math.max(0, (nextSimTime - item.truck.lastGpsReportSimSec) / 60);
-  const reason = gpsDropoutActive
-    ? `GPS dropout on ${item.truck.name} (stale ${gpsAgeMin.toFixed(1)}m)`
-    : item.primaryCandidate.crossesHighRiskZone
-      ? 'Route crosses high-risk rainfall zone'
-      : `Low confidence (${confidence.total.toFixed(2)} < 0.75)`;
-  const advisoryText = gpsDropoutActive
-    ? `${item.truck.name} GPS telemetry has been silent for ${gpsAgeMin.toFixed(1)} min (dataFreshness ${dataFreshness.toFixed(2)}). Confirm dispatch or Reject to hold.`
-    : item.primaryCandidate.crossesHighRiskZone
-      ? (geminiCache?.advisories.high_risk ??
-        'Route passes through heavy rainfall or near an active flood. Approve if urgent or Reject to hold truck.')
-      : (geminiCache?.advisories.low_confidence ??
-        `Confidence ${confidence.total.toFixed(2)} due to close competing options or partial trip fill. Approve to release ${item.truck.name}.`);
+  const { reason, advisoryText } = buildCommanderAdvisory({
+    truckName: item.truck.name,
+    crossesHighRiskZone: item.primaryCandidate.crossesHighRiskZone,
+    gpsDropoutActive,
+    gpsAgeMin,
+    dataFreshness,
+    confidenceTotal: confidence.total,
+    geminiCache,
+  });
   const toSupRoute = item.primaryCandidate.toSupplierRoute;
 
   commanderQueue.push({
@@ -73,7 +127,7 @@ function enqueueCommanderDispatch(params: {
     mode: 'dispatch',
     confidence,
     primaryOption: chosenAlt,
-    rerouteOption: rerouteAlt,
+    ...buildRerouteFields(rerouteCandidate),
     primaryGeometry: item.primaryCandidate.toSiteRoute.option.geometry,
     primaryDurationSec: item.primaryCandidate.toSiteRoute.option.durationSec,
     primaryVariantIndex: item.primaryCandidate.toSiteRoute.variantIndex,
@@ -82,7 +136,7 @@ function enqueueCommanderDispatch(params: {
     toSupplierVariantIndex: toSupRoute.variantIndex,
     additionalStops: item.additionalStops,
     safestAction: item.primaryCandidate.crossesHighRiskZone
-      ? rerouteAlt
+      ? rerouteCandidate
         ? 'reroute'
         : 'reject'
       : 'approve',
@@ -238,10 +292,10 @@ export function finalizeTruckDispatch(params: {
     emitAgentEvent,
   } = params;
   const chosenAlt = item.primaryCandidate.alt;
-  const unclaimed = item.allOptions
+  const unclaimedCandidates = item.allOptions
     .filter((opt) => !claimedOrderIndices.has(opt.orderIndex))
-    .slice(0, 3)
-    .map((opt) => opt.alt);
+    .slice(0, 3);
+  const unclaimed = unclaimedCandidates.map((opt) => opt.alt);
   const rejected =
     unclaimed.length > 0
       ? unclaimed
@@ -267,7 +321,7 @@ export function finalizeTruckDispatch(params: {
     enqueueCommanderDispatch({
       item,
       chosenAlt,
-      unclaimedAlternatives: unclaimed,
+      unclaimedCandidates,
       confidence,
       dataFreshness,
       gpsDropoutActive,

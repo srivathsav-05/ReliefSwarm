@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseOrderDeterministic } from '../intake/text';
+import { parseOrderDeterministic, parseOrderWithClarification } from '../intake/text';
 import { extractContainerSpec, resolveContainerDemand } from '../intake/units';
 import { createInitialSimulationState } from '../simulator';
 
@@ -33,12 +33,28 @@ describe('intake container unit conversion', () => {
     expect(parsed!.unitNote).toContain('35 kits = 35 Medkits units');
   });
 
-  it('falls back to people-based math with a note for unrecognized container words like packets', () => {
+  it('maps food packets 1:1 to Food ration units with planning assumption note', () => {
     const parsed = parseOrderDeterministic('100 food packets for Payakapuram', VIJAYAWADA_SITES);
     expect(parsed).not.toBeNull();
     expect(parsed!.item).toBe('Food');
-    expect(parsed!.quantity).toBe(20);
-    expect(parsed!.unitNote).toContain("'packets' not mapped to a standard container");
+    expect(parsed!.quantity).toBe(100);
+    expect(parsed!.unitNote).toBe('100 packets = 100 Food ration units (planning assumption)');
+  });
+
+  it('marks truly unknown containers like bags or boxes as Needs clarification and creates no order', () => {
+    const bagsRes = parseOrderWithClarification('50 food bags for Payakapuram', VIJAYAWADA_SITES);
+    expect(bagsRes.ok).toBe(false);
+    if (!bagsRes.ok) {
+      expect(bagsRes.message).toContain('Needs clarification');
+      expect(bagsRes.message).toContain('50 bags');
+    }
+
+    const boxesRes = parseOrderWithClarification('30 food boxes for Nunna', VIJAYAWADA_SITES);
+    expect(boxesRes.ok).toBe(false);
+    if (!boxesRes.ok) {
+      expect(boxesRes.message).toContain('Needs clarification');
+      expect(boxesRes.message).toContain('30 boxes');
+    }
   });
 
   it('keeps existing people-based math without container note for people requests', () => {
@@ -50,7 +66,10 @@ describe('intake container unit conversion', () => {
       peopleCount: 300,
       urgent: true,
     });
-    expect(res.quantity).toBe(68);
-    expect(res.unitNote).toBeNull();
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.quantity).toBe(68);
+      expect(res.unitNote).toBeNull();
+    }
   });
 });

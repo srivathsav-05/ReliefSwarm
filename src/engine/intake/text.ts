@@ -94,39 +94,62 @@ function detectItem(text: string): SupplyItem {
   return 'Water';
 }
 
-/** Deterministically parses a relief request text and computes exact unit quantity, or null if no known site matches. */
+/** Deterministically parses a relief request text with clarification errors for unknown container units. */
+export function parseOrderWithClarification(
+  text: string,
+  sites: ReliefSite[],
+  source: 'cache' | 'parser' = 'parser'
+): ReliefNeedParseResult {
+  const lower = text.toLowerCase();
+  const matchedSite = matchKnownSite(lower, sites);
+  if (!matchedSite) {
+    const examples = sites
+      .slice(0, 3)
+      .map((s) => s.name)
+      .join(', ');
+    return {
+      ok: false,
+      message: examples
+        ? `Could not match a known relief site. Include a site name (e.g. ${examples}).`
+        : 'Could not match a known relief site.',
+    };
+  }
+  const item = detectItem(lower);
+  const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
+  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
+  const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
+  const resolved = resolveContainerDemand({
+    containerSpec: extractContainerSpec(text),
+    item,
+    peopleCount,
+    urgent,
+  });
+  if (!resolved.ok) return { ok: false, message: resolved.message };
+
+  return {
+    ok: true,
+    order: {
+      siteId: matchedSite.id,
+      siteName: matchedSite.name,
+      item,
+      peopleCount,
+      quantity: resolved.quantity,
+      urgent,
+      note: resolved.unitNote ? `${text.trim()} | ${resolved.unitNote}` : text.trim(),
+      unitNote: resolved.unitNote ?? undefined,
+      source,
+    },
+  };
+}
+
+/** Deterministically parses a relief request text and computes exact unit quantity, or null if no known site matches or unit needs clarification. */
 export function parseOrderDeterministic(
   text: string,
   sites: ReliefSite[],
   source: 'cache' | 'parser' = 'parser'
 ): GeminiParsedOrder | null {
-  const lower = text.toLowerCase();
-  const matchedSite = matchKnownSite(lower, sites);
-  if (!matchedSite) return null;
-  const item = detectItem(lower);
-  const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
-
-  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
-  const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
-  const containerSpec = extractContainerSpec(text);
-  const { quantity, unitNote } = resolveContainerDemand({
-    containerSpec,
-    item,
-    peopleCount,
-    urgent,
-  });
-
-  return {
-    siteId: matchedSite.id,
-    siteName: matchedSite.name,
-    item,
-    peopleCount,
-    quantity,
-    urgent,
-    note: unitNote ? `${text.trim()} | ${unitNote}` : text.trim(),
-    unitNote: unitNote ?? undefined,
-    source,
-  };
+  const res = parseOrderWithClarification(text, sites, source);
+  return res.ok ? res.order : null;
 }
 
 const VALID_ITEMS = new Set<SupplyItem>(['Water', 'Medkits', 'Food', 'Blankets']);
@@ -186,22 +209,9 @@ function buildFallbackOrder(
   sites: ReliefSite[],
   geminiCache: GeminiCacheSnapshot | null
 ): ReliefNeedParseResult {
-  const order =
-    lookupCachedOrder(normalizeKey(text), sites, geminiCache) ??
-    parseOrderDeterministic(text, sites, 'parser');
-  if (!order) {
-    const examples = sites
-      .slice(0, 3)
-      .map((s) => s.name)
-      .join(', ');
-    return {
-      ok: false,
-      message: examples
-        ? `Could not match a known relief site. Include a site name (e.g. ${examples}).`
-        : 'Could not match a known relief site.',
-    };
-  }
-  return { ok: true, order };
+  const cached = lookupCachedOrder(normalizeKey(text), sites, geminiCache);
+  if (cached) return { ok: true, order: cached };
+  return parseOrderWithClarification(text, sites, 'parser');
 }
 
 /** Parses a field relief request via Gemini proxy when online, or cache/deterministic parser without guessing unknown sites. */
@@ -235,12 +245,13 @@ export async function parseReliefNeedInput(params: {
       if (match) {
         const validated = validateGeminiIntakePayload(JSON.parse(match[0]) as unknown, sites);
         if (validated) {
-          const { quantity, unitNote } = resolveContainerDemand({
+          const resolved = resolveContainerDemand({
             containerSpec: extractContainerSpec(text),
             item: validated.item,
             peopleCount: validated.people,
             urgent: validated.urgent,
           });
+          if (!resolved.ok) return { ok: false, message: resolved.message };
           return {
             ok: true,
             order: {
@@ -248,10 +259,10 @@ export async function parseReliefNeedInput(params: {
               siteName: validated.site.name,
               item: validated.item,
               peopleCount: validated.people,
-              quantity,
+              quantity: resolved.quantity,
               urgent: validated.urgent,
-              note: unitNote ? `${text.trim()} | ${unitNote}` : text.trim(),
-              unitNote: unitNote ?? undefined,
+              note: resolved.unitNote ? `${text.trim()} | ${resolved.unitNote}` : text.trim(),
+              unitNote: resolved.unitNote ?? undefined,
               source: 'gemini',
             },
           };

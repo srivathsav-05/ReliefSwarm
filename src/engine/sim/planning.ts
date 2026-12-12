@@ -11,6 +11,7 @@ import type {
   Truck,
   WeatherHazardReading,
 } from '../../types/domain';
+import { formatOrderLabel } from '../../ui/labels';
 import { solveHungarian } from '../hungarian';
 import { makePairKey } from '../routeLookup';
 import {
@@ -56,7 +57,7 @@ export function markBlockedOrders(params: {
         emitAgentEvent(
           'route',
           'Route Safety',
-          `Order ${ord.id} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
+          `${formatOrderLabel(ord.id)} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
         );
       }
     }

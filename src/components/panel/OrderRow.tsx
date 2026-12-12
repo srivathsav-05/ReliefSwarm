@@ -1,4 +1,5 @@
 import type { OrderStatus, ReliefOrder } from '../../types/domain';
+import { formatOrderLabel } from '../../ui/labels';
 
 const ORDER_STATUS_STYLES: Record<OrderStatus, string> = {
   created: 'bg-warning-container text-on-warning-container',
@@ -14,7 +15,9 @@ export function OrderRow({ order }: { order: ReliefOrder }) {
     <div className="rounded bg-surface border border-outline px-2.5 py-2 space-y-1">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="font-mono text-mono-sm text-on-surface-muted">{order.id}</span>
+          <span className="font-mono text-mono-sm text-on-surface-muted">
+            {formatOrderLabel(order.id)}
+          </span>
           <span className="font-title text-title-sm text-on-surface truncate">
             {order.siteName}
           </span>

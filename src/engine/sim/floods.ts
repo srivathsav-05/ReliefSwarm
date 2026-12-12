@@ -1,4 +1,5 @@
 import { InTickMessageBus } from '../../agents/bus';
+import { formatOrderLabel } from '../../ui/labels';
 import type {
   ActiveFlood,
   AgentFeedEntry,
@@ -123,7 +124,7 @@ function markCutOffOrdersAfterFlood(
       emitAgentEvent(
         'dispatcher',
         'Dispatcher',
-        `Order ${ord.id} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
+        `${formatOrderLabel(ord.id)} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
       );
     }
   }

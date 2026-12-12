@@ -23,12 +23,19 @@ function buildValidatedVoiceOrder(params: {
 }): VoiceOrderResult {
   const { matchedSite, validItem, peopleCount, urgent, transcript } = params;
   const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
-  const { quantity, unitNote } = resolveContainerDemand({
+  const resolved = resolveContainerDemand({
     containerSpec: extractContainerSpec(finalTranscript),
     item: validItem,
     peopleCount,
     urgent,
   });
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      transcript: finalTranscript,
+      message: resolved.message,
+    };
+  }
   return {
     ok: true,
     transcript: finalTranscript,
@@ -37,10 +44,12 @@ function buildValidatedVoiceOrder(params: {
       siteName: matchedSite.name,
       item: validItem,
       peopleCount,
-      quantity,
+      quantity: resolved.quantity,
       urgent,
-      note: unitNote ? `Voice (${finalTranscript}) | ${unitNote}` : `Voice (${finalTranscript})`,
-      unitNote: unitNote ?? undefined,
+      note: resolved.unitNote
+        ? `Voice (${finalTranscript}) | ${resolved.unitNote}`
+        : `Voice (${finalTranscript})`,
+      unitNote: resolved.unitNote ?? undefined,
       source: 'gemini',
     },
   };

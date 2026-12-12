@@ -40,7 +40,7 @@ export interface AssignedTruckPlan {
     hazardClearance: number;
     crossesHighRiskZone: boolean;
   };
-  allOptions: Array<{ orderIndex: number; alt: DecisionAlternative }>;
+  allOptions: CandidateTrip[];
   remainingCap: number;
   lastSiteId: string;
   additionalStops: Array<{

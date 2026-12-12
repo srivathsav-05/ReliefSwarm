@@ -6,8 +6,14 @@ export interface ContainerSpec {
   containerWord: string;
 }
 
+export type ContainerDemandResult =
+  | { ok: true; quantity: number; unitNote: string | null }
+  | { ok: false; needsClarification: true; message: string };
+
 const CONTAINER_REGEX =
   /\b(\d+)\s+(?:(?:water|food|ration|medkit|medical|emergency|relief|drinking)\s+)?(bottles?|cans?|kits?|blankets?|packets?|boxes?|cartons?|bags?|packs?|sacks?|tins?)\b/i;
+
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** Extracts an explicit numeric container count and word from request text, if present. */
 export function extractContainerSpec(text: string): ContainerSpec | null {
@@ -18,54 +24,65 @@ export function extractContainerSpec(text: string): ContainerSpec | null {
   return { count, containerWord: match[2].toLowerCase() };
 }
 
-/** Converts recognized container counts (bottle, can, kit, blanket) into simulation supply units, or falls back to people-based math. */
+/** Converts recognized container counts into simulation supply units, or flags unknown containers for clarification. */
 export function resolveContainerDemand(params: {
   containerSpec: ContainerSpec | null;
   item: SupplyItem;
   peopleCount: number;
   urgent: boolean;
-}): { quantity: number; unitNote: string | null } {
+}): ContainerDemandResult {
   const { containerSpec, item, peopleCount, urgent } = params;
   if (!containerSpec) {
     return {
+      ok: true,
       quantity: computeDemandQuantity(item, peopleCount, urgent),
       unitNote: null,
     };
   }
 
   const { count, containerWord } = containerSpec;
+  const units = Math.max(1, Math.ceil(count));
+
   if (/^bottles?$/.test(containerWord)) {
     const cans = Math.max(1, Math.ceil(count * 0.05));
     return {
+      ok: true,
       quantity: cans,
-      unitNote: `${count} ${count === 1 ? 'bottle' : 'bottles'} x 1 L = ${cans} ${cans === 1 ? 'can' : 'cans'} (planning assumption)`,
+      unitNote: `${count} ${plural(count, 'bottle', 'bottles')} x 1 L = ${cans} ${plural(cans, 'can', 'cans')} (planning assumption)`,
     };
   }
   if (/^cans?$/.test(containerWord)) {
-    const cans = Math.max(1, Math.ceil(count));
     return {
-      quantity: cans,
-      unitNote: `${count} ${count === 1 ? 'can' : 'cans'} = ${cans} Water ${cans === 1 ? 'unit' : 'units'} (planning assumption)`,
+      ok: true,
+      quantity: units,
+      unitNote: `${count} ${plural(count, 'can', 'cans')} = ${units} Water ${plural(units, 'unit', 'units')} (planning assumption)`,
     };
   }
   if (/^kits?$/.test(containerWord)) {
-    const units = Math.max(1, Math.ceil(count));
     return {
+      ok: true,
       quantity: units,
-      unitNote: `${count} ${count === 1 ? 'kit' : 'kits'} = ${units} ${item} ${units === 1 ? 'unit' : 'units'} (planning assumption)`,
+      unitNote: `${count} ${plural(count, 'kit', 'kits')} = ${units} ${item} ${plural(units, 'unit', 'units')} (planning assumption)`,
     };
   }
   if (/^blankets?$/.test(containerWord)) {
-    const units = Math.max(1, Math.ceil(count));
     return {
+      ok: true,
       quantity: units,
-      unitNote: `${count} ${count === 1 ? 'blanket' : 'blankets'} = ${units} Blankets ${units === 1 ? 'unit' : 'units'} (planning assumption)`,
+      unitNote: `${count} ${plural(count, 'blanket', 'blankets')} = ${units} Blankets ${plural(units, 'unit', 'units')} (planning assumption)`,
+    };
+  }
+  if (/^packets?$/.test(containerWord) && item === 'Food') {
+    return {
+      ok: true,
+      quantity: units,
+      unitNote: `${count} ${plural(count, 'packet', 'packets')} = ${units} Food ration ${plural(units, 'unit', 'units')} (planning assumption)`,
     };
   }
 
-  const fallbackQty = computeDemandQuantity(item, peopleCount, urgent);
   return {
-    quantity: fallbackQty,
-    unitNote: `'${containerWord}' not mapped to a standard container; used people-based planning assumption (${peopleCount} people -> ${fallbackQty} ${item})`,
+    ok: false,
+    needsClarification: true,
+    message: `Needs clarification: '${count} ${containerWord}' is not a standard unit (specify people, cans, bottles, kits, blankets, or food packets). No order added.`,
   };
 }

@@ -48,6 +48,141 @@ function releaseTruckStops(
   truck.resumeStatus = undefined;
 }
 
+function applyRerouteSupplierSwitch(params: {
+  req: CommanderRequest;
+  truck: Truck;
+  suppliers: RegionalSupplier[];
+  orders: ReliefOrder[];
+  rejectedCooldowns: string[];
+}): {
+  chosen: CommanderRequest['primaryOption'];
+  toSupGeom: CommanderRequest['primaryGeometry'];
+  toSupDur: number;
+  toSupVar: number;
+} | null {
+  const { req, truck, suppliers, orders, rejectedCooldowns } = params;
+  const alt = req.rerouteOption;
+  if (!alt || !req.rerouteGeometry?.length || !req.rerouteToSupplierGeometry?.length) {
+    return null;
+  }
+  const primarySup = suppliers.find((s) => s.id === req.primaryOption.supplierId);
+  releaseTruckStops(truck, primarySup, orders, rejectedCooldowns, false);
+
+  const altSup = suppliers.find((s) => s.id === alt.supplierId);
+  const altOrd = orders.find((o) => o.id === alt.orderId);
+  if (!altSup || !altOrd) return null;
+
+  const remainingNeed = Math.max(
+    0,
+    altOrd.quantity - altOrd.fulfilledQuantity - altOrd.reservedQuantity
+  );
+  const reserveQty = Math.min(alt.quantity, altSup.stock[alt.item], remainingNeed, truck.capacity);
+  if (reserveQty <= 0) return null;
+
+  altSup.stock[alt.item] -= reserveQty;
+  altSup.reserved[alt.item] += reserveQty;
+  altOrd.reservedQuantity += reserveQty;
+  altOrd.status = altOrd.fulfilledQuantity === 0 ? 'reserved' : 'partially_delivered';
+  altOrd.assignedTruckId = truck.id;
+  altOrd.assignedSupplierId = altSup.id;
+
+  const toSiteDurSec = req.rerouteDurationSec ?? alt.etaMinutes * 60;
+  truck.stops = [
+    {
+      orderId: altOrd.id,
+      siteId: altOrd.siteId,
+      item: altOrd.item,
+      quantity: reserveQty,
+      routeKey: makePairKey(altSup.id, altOrd.siteId),
+      etaMinutes: Number((toSiteDurSec / 60).toFixed(1)),
+    },
+  ];
+  return {
+    chosen: { ...alt, quantity: reserveQty },
+    toSupGeom: req.rerouteToSupplierGeometry,
+    toSupDur:
+      req.rerouteToSupplierDurationSec ?? req.toSupplierDurationSec ?? req.primaryDurationSec,
+    toSupVar: req.rerouteToSupplierVariantIndex ?? 0,
+  };
+}
+
+function recordResolvedDecision(params: {
+  req: CommanderRequest;
+  truck: Truck;
+  chosen: CommanderRequest['primaryOption'];
+  additionalStops: CommanderRequest['additionalStops'];
+  useReroute: boolean;
+  action: CommanderResolution;
+  isTimeout: boolean;
+  simTimeSec: number;
+  newDecisions: DecisionCard[];
+}): void {
+  const {
+    req,
+    truck,
+    chosen,
+    additionalStops,
+    useReroute,
+    action,
+    isTimeout,
+    simTimeSec,
+    newDecisions,
+  } = params;
+  newDecisions.unshift({
+    id: `dec_${newDecisions.length + 1}`,
+    simTimeSec,
+    truckId: truck.id,
+    truckName: truck.name,
+    chosen,
+    additionalStops: additionalStops.map((s) => ({
+      siteName: s.siteName,
+      item: s.item,
+      quantity: s.quantity,
+      etaMinutes: s.etaMinutes,
+    })),
+    alternatives: req.rerouteOption && !useReroute ? [req.rerouteOption] : [],
+    confidence: req.confidence,
+    autonomous: false,
+    whyText: isTimeout
+      ? `Auto-applied after 20 s timeout (${action}): ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, ETA ${chosen.etaMinutes.toFixed(1)} min).`
+      : `Commander ${action}: ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, ETA ${chosen.etaMinutes.toFixed(1)} min).`,
+  });
+}
+
+function resolveDispatchLegTarget(params: {
+  req: CommanderRequest;
+  truck: Truck;
+  action: CommanderResolution;
+  suppliers: RegionalSupplier[];
+  orders: ReliefOrder[];
+  rejectedCooldowns: string[];
+}) {
+  const { req, truck, action, suppliers, orders, rejectedCooldowns } = params;
+  if (action === 'reroute') {
+    const switched = applyRerouteSupplierSwitch({
+      req,
+      truck,
+      suppliers,
+      orders,
+      rejectedCooldowns,
+    });
+    if (!switched) return null;
+    return {
+      ...switched,
+      additionalStops: [] as CommanderRequest['additionalStops'],
+      useReroute: true,
+    };
+  }
+  return {
+    chosen: req.primaryOption,
+    toSupGeom: req.toSupplierGeometry ?? req.primaryGeometry,
+    toSupDur: req.toSupplierDurationSec ?? req.primaryDurationSec,
+    toSupVar: req.toSupplierVariantIndex ?? 0,
+    additionalStops: req.additionalStops,
+    useReroute: false,
+  };
+}
+
 function handleDispatchModeResolution(params: {
   req: CommanderRequest;
   truck: Truck;
@@ -70,18 +205,17 @@ function handleDispatchModeResolution(params: {
     rejectedCooldowns,
     newDecisions,
   } = params;
-  if (action === 'reject') {
+  const resolved =
+    action === 'reject'
+      ? null
+      : resolveDispatchLegTarget({ req, truck, action, suppliers, orders, rejectedCooldowns });
+  if (!resolved) {
     const sup = suppliers.find((s) => s.id === req.primaryOption.supplierId);
     releaseTruckStops(truck, sup, orders, rejectedCooldowns, true);
     return 0;
   }
-
-  const useReroute = action === 'reroute' && req.rerouteOption && req.rerouteGeometry;
-  const chosen = useReroute ? req.rerouteOption! : req.primaryOption;
-  const toSupGeom = req.toSupplierGeometry ?? req.primaryGeometry;
-  const toSupDur = req.toSupplierDurationSec ?? req.primaryDurationSec;
+  const { chosen, toSupGeom, toSupDur, toSupVar, additionalStops, useReroute } = resolved;
   const sup = suppliers.find((s) => s.id === chosen.supplierId);
-
   truck.status = 'en_route_supplier';
   truck.resumeStatus = undefined;
   truck.assignedSupplierId = chosen.supplierId;
@@ -91,31 +225,22 @@ function handleDispatchModeResolution(params: {
     toLabel: sup?.name ?? chosen.supplierName,
     targetId: chosen.supplierId,
     routeKey: makePairKey(truck.currentLocationId, chosen.supplierId),
-    variantIndex: req.toSupplierVariantIndex ?? 0,
+    variantIndex: toSupVar,
     geometry: toSupGeom,
     totalDurationSec: toSupDur,
     elapsedSec: 0,
     etaMinutes: Number((toSupDur / 60).toFixed(1)),
   };
-
-  newDecisions.unshift({
-    id: `dec_${newDecisions.length + 1}`,
-    simTimeSec,
-    truckId: truck.id,
-    truckName: truck.name,
+  recordResolvedDecision({
+    req,
+    truck,
     chosen,
-    additionalStops: req.additionalStops.map((s) => ({
-      siteName: s.siteName,
-      item: s.item,
-      quantity: s.quantity,
-      etaMinutes: s.etaMinutes,
-    })),
-    alternatives: req.rerouteOption && !useReroute ? [req.rerouteOption] : [],
-    confidence: req.confidence,
-    autonomous: false,
-    whyText: isTimeout
-      ? `Auto-applied after 20 s timeout (${action}): ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, ETA ${chosen.etaMinutes.toFixed(1)} min).`
-      : `Commander ${action}: ${truck.name} to ${chosen.siteName} (${chosen.quantity} ${chosen.item}, ETA ${chosen.etaMinutes.toFixed(1)} min).`,
+    additionalStops,
+    useReroute,
+    action,
+    isTimeout,
+    simTimeSec,
+    newDecisions,
   });
   return 1;
 }

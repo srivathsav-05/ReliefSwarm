@@ -55,7 +55,9 @@ function SiteExposureList({ sites }: { sites: ReliefSite[] }) {
           className="rounded bg-surface border border-outline px-2 py-1.5 flex items-center justify-between gap-2 text-[11px]"
         >
           <div className="min-w-0">
-            <div className="text-on-surface font-medium truncate">{site.name}</div>
+            <div title={site.name} className="text-on-surface font-medium truncate">
+              {site.name}
+            </div>
             <div className="text-on-surface-muted font-mono">
               Pop {site.population.toLocaleString()} ({site.populationSource ?? 'Simulated'})
             </div>

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, useMap, useMapEvents } from 'react-leaflet';
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { VIJAYAWADA_CENTER } from '../data/vijayawada';
 import { clampFloodPolygon } from '../engine/floodReroute';
@@ -19,6 +19,7 @@ import { FloodLayer } from './map/FloodLayer';
 import { FloodPicker } from './map/FloodPicker';
 import { GdacsLayer } from './map/GdacsLayer';
 import { MapLegend } from './map/MapLegend';
+import { OfflineBasemapLayer, useOfflineBasemapState } from './map/OfflineBasemapLayer';
 import { SiteLayer } from './map/SiteLayer';
 import { SupplierLayer } from './map/SupplierLayer';
 import { TruckLayer } from './map/TruckLayer';
@@ -116,23 +117,73 @@ function MapLayers(
   );
 }
 
+function MapOverlays({
+  props,
+  drawMode,
+  setDrawMode,
+  activePreviewShapeId,
+  setPreviewShapeId,
+  drawnVertices,
+  handleResetDrawn,
+  handleApplyDrawn,
+  useFallbackBasemap,
+}: {
+  props: MapViewProps;
+  drawMode: boolean;
+  setDrawMode: (v: boolean) => void;
+  activePreviewShapeId: string;
+  setPreviewShapeId: (v: string) => void;
+  drawnVertices: LngLat[];
+  handleResetDrawn: () => void;
+  handleApplyDrawn: () => void;
+  useFallbackBasemap: boolean;
+}) {
+  return (
+    <>
+      {props.injectFloodOpen && (
+        <FloodPicker
+          onlineMode={props.onlineMode}
+          drawMode={drawMode}
+          floodShapes={props.floodShapes ?? SAVED_FLOOD_SHAPES}
+          activePreviewShapeId={activePreviewShapeId}
+          activeFloodCount={props.activeFloods.length}
+          drawnVertices={drawnVertices}
+          onSetDrawMode={setDrawMode}
+          onSelectShape={setPreviewShapeId}
+          onInjectSavedFlood={props.onInjectSavedFlood}
+          onClearFloods={props.onClearFloods}
+          onResetDrawn={handleResetDrawn}
+          onApplyDrawn={handleApplyDrawn}
+          onClose={props.onCloseInjectFlood}
+        />
+      )}
+      <MapLegend />
+      {useFallbackBasemap && (
+        <div
+          role="status"
+          className="absolute top-3 right-3 z-[900] rounded bg-surface/95 border border-outline px-2 py-1 font-mono text-[11px] text-on-surface shadow-sm"
+        >
+          Offline fallback basemap (district outline)
+        </div>
+      )}
+    </>
+  );
+}
+
 export const MapView = memo(function MapView(props: MapViewProps) {
   const {
-    activeFloods,
     onlineMode,
     injectFloodOpen,
     mapCenter = VIJAYAWADA_CENTER,
     mapZoom = 13,
     floodShapes = SAVED_FLOOD_SHAPES,
     focusGdacsEvent = null,
-    onCloseInjectFlood,
-    onInjectSavedFlood,
     onInjectDrawnFlood,
-    onClearFloods,
   } = props;
   const [previewShapeId, setPreviewShapeId] = useState<string>(floodShapes[0]?.id ?? '');
   const [drawMode, setDrawMode] = useState(false);
   const [drawnVertices, setDrawnVertices] = useState<LngLat[]>([]);
+  const { useFallbackBasemap, onTileError, onTileLoad } = useOfflineBasemapState();
 
   const activePreviewShapeId = floodShapes.some((s) => s.id === previewShapeId)
     ? previewShapeId
@@ -157,13 +208,15 @@ export const MapView = memo(function MapView(props: MapViewProps) {
         center={mapCenter}
         zoom={mapZoom}
         className="w-full h-full z-0"
+        style={{ backgroundColor: useFallbackBasemap ? '#e8edf2' : undefined }}
         zoomControl={true}
         keyboard={true}
       >
         <MapViewportSync center={mapCenter} zoom={mapZoom} focusEvent={focusGdacsEvent} />
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+        <OfflineBasemapLayer
+          useFallbackBasemap={useFallbackBasemap}
+          onTileError={onTileError}
+          onTileLoad={onTileLoad}
         />
         <DrawClickHandler
           enabled={injectFloodOpen && onlineMode && drawMode}
@@ -176,24 +229,17 @@ export const MapView = memo(function MapView(props: MapViewProps) {
           drawnVertices={drawnVertices}
         />
       </MapContainer>
-      {injectFloodOpen && (
-        <FloodPicker
-          onlineMode={onlineMode}
-          drawMode={drawMode}
-          floodShapes={floodShapes}
-          activePreviewShapeId={activePreviewShapeId}
-          activeFloodCount={activeFloods.length}
-          drawnVertices={drawnVertices}
-          onSetDrawMode={setDrawMode}
-          onSelectShape={setPreviewShapeId}
-          onInjectSavedFlood={onInjectSavedFlood}
-          onClearFloods={onClearFloods}
-          onResetDrawn={handleResetDrawn}
-          onApplyDrawn={handleApplyDrawn}
-          onClose={onCloseInjectFlood}
-        />
-      )}
-      <MapLegend />
+      <MapOverlays
+        props={props}
+        drawMode={drawMode}
+        setDrawMode={setDrawMode}
+        activePreviewShapeId={activePreviewShapeId}
+        setPreviewShapeId={setPreviewShapeId}
+        drawnVertices={drawnVertices}
+        handleResetDrawn={handleResetDrawn}
+        handleApplyDrawn={handleApplyDrawn}
+        useFallbackBasemap={useFallbackBasemap}
+      />
     </div>
   );
 });

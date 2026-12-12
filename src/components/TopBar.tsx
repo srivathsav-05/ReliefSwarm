@@ -62,6 +62,7 @@ function TopBarBrand({
           type="button"
           onClick={onOpenEventPicker}
           aria-label="Choose scenario event"
+          title={scenarioLabel}
           className="inline-flex max-w-[165px] shrink-0 items-center gap-1 font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline hover:border-primary text-on-surface-muted hover:text-on-surface transition-colors"
         >
           <span className="truncate">{scenarioLabel}</span>

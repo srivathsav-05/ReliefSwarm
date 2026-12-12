@@ -5,6 +5,7 @@ import {
 } from '../engine/sim/candidateEval';
 import { buildAssignedTruckPlans } from '../engine/sim/planning';
 import { planSupplierTransfers, type CreatedTransferInfo } from '../engine/sim/transfers';
+import { formatOrderLabel } from '../ui/labels';
 import type { Agent, AgentMessage, AgentTickContext } from './types';
 
 /** Evaluates a safe fallback supplier for a vetoed proposal when requested by the Dispatcher. */
@@ -116,7 +117,7 @@ export const supplyTriageAgent: Agent = {
         from: 'triage',
         fromLabel: 'Supply & Triage',
         simTimeSec: ctx.nextSimTime,
-        summary: `Transfer ${trf.orderId}: ${trf.truckName} moving ${trf.quantity} ${trf.item} from ${trf.fromName} (surplus) to ${trf.toName} (shortage).`,
+        summary: `${formatOrderLabel(trf.orderId)}: ${trf.truckName} moving ${trf.quantity} ${trf.item} from ${trf.fromName} (surplus) to ${trf.toName} (shortage).`,
       });
     }
     return proposals;

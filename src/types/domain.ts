@@ -271,6 +271,9 @@ export interface CommanderRequest {
   rerouteGeometry?: LngLat[];
   rerouteDurationSec?: number;
   rerouteVariantIndex?: number;
+  rerouteToSupplierGeometry?: LngLat[];
+  rerouteToSupplierDurationSec?: number;
+  rerouteToSupplierVariantIndex?: number;
   primaryGeometry: LngLat[];
   primaryDurationSec: number;
   primaryVariantIndex: number;

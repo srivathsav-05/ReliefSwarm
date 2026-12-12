@@ -81,7 +81,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 99 tests across 11 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
+npm test             # 95 tests across 14 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run lint
@@ -93,7 +93,7 @@ npm run build
 
 - **ESLint** (`eslint.config.js`): enforces `max-lines` (400), `max-lines-per-function` (80), `complexity` (15), `@typescript-eslint/no-explicit-any`, `no-console` (warn/error only), `eqeqeq`, and `prefer-const`, plus `react-hooks` and `jsx-a11y`.
 - **Prettier**: checked in CI with `npm run format:check`.
-- **Tests**: 99 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
+- **Tests**: 95 tests across 14 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
 - **CI**: `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` on every push and pull request.
 
 Optional keys for Online mode and re-fetching snapshots (copy `.env.example` to `.env`):
@@ -103,7 +103,7 @@ ORS_API_KEY=      # openrouteservice, used by npm run prefetch and the /api/ors 
 GEMINI_API_KEY=   # Google Gemini, used by the /api/gemini proxy
 ```
 
-`npm run prefetch` rebuilds `public/cache/routes.json` (with flood variants), the rainfall snapshot and the cached AI responses. `npm run build-scenario -- --district nellore --event nellore-2023-michaung` rebuilds the offline Nellore Cyclone Michaung replay pack in `public/cache/scenarios/`.
+`npm run prefetch` rebuilds `public/cache/routes.json` (with flood variants), the rainfall snapshot and the cached AI responses. `npm run build-scenario -- --district nellore --event nellore-2023-michaung` rebuilds the offline Nellore Cyclone Michaung replay pack in `public/cache/scenarios/`. Base map tiles come from OpenStreetMap when online; when offline (`navigator.onLine` is false) or if tiles fail to load, the map falls back to a light basemap with the district outline GeoJSON in `public/cache/district-outlines.geojson` so routes, floods, and trucks remain visible.
 
 ## Deployment
 
