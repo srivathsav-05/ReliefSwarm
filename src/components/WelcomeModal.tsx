@@ -14,15 +14,15 @@ const WELCOME_STEPS = [
   },
   {
     title: '2. Flood Rerouting & Human Gate',
-    body: 'Click Inject Flood or GPS Dropout in the top bar to watch routes bend around active flood zones. Low-confidence or high-risk dispatches pause for the Human Commander with a 20-second safety timer.',
+    body: 'Click Inject Flood or GPS Dropout in the top bar to watch AI agents reroute trucks away from active flood zones. Low-confidence or high-risk dispatches pause for the Human Commander with a 20-second safety timer.',
   },
   {
     title: '3. Two Disaster Scenarios + Live Monitor',
-    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS monitoring standby with 0 fake orders).',
+    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS feeds). Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
   },
   {
-    title: '4. Voice/Photo Intake, Benchmark & AP Scope',
-    body: 'Report new needs by text, Record Voice, or flood Photo in Online mode, or open the Benchmark tab to run 30 seeded flood tests in a Web Worker (0 trucks caught in floods). Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
+    title: '4. Voice/Photo Intake & Benchmark',
+    body: 'Send requests using text, voice, or a road flood photo. Open the Benchmark tab to see how ReliefSwarm routes around flooded roads and delivers faster than normal dispatch.',
   },
 ] as const;
 
