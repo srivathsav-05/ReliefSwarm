@@ -22,7 +22,7 @@ const WELCOME_STEPS = [
   },
   {
     title: '4. Voice/Photo Intake, Benchmark & AP Scope',
-    body: 'Report new needs by text, Record Voice, or flood Photo in Online mode, or open the Benchmark tab to run 30 seeded flood tests in a Web Worker (0 trucks caught in floods). Note: the current operating area is built specifically for Andhra Pradesh (Vijayawada & Nellore).',
+    body: 'Report new needs by text, Record Voice, or flood Photo in Online mode, or open the Benchmark tab to run 30 seeded flood tests in a Web Worker (0 trucks caught in floods). Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
   },
 ] as const;
 
