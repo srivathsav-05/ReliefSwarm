@@ -110,7 +110,7 @@ async function loadVijayawadaOrLive(params: {
 export function useScenario(params: UseScenarioParams) {
   const [scenarioChoice, setScenarioChoice] = useState<ScenarioChoiceId>('vijayawada-scripted');
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
-  const [eventPickerOpen, setEventPickerOpen] = useState(true);
+  const [eventPickerOpen, setEventPickerOpen] = useState(false);
   const [loadingReplay, setLoadingReplay] = useState(false);
   const [selectedGdacsId, setSelectedGdacsId] = useState<string | null>(null);
 

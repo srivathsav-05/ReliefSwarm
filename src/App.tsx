@@ -5,6 +5,7 @@ import { EventPickerModal, type ScenarioChoiceId } from './components/EventPicke
 import { FooterBar } from './components/FooterBar';
 import { type PanelTab } from './components/RightPanel';
 import { TopBar } from './components/TopBar';
+import { WelcomeModal } from './components/WelcomeModal';
 import { createInitialSimulationState } from './engine/simulator';
 import { useAutoPlay } from './hooks/useAutoPlay';
 import { useBenchmarkWorker } from './hooks/useBenchmarkWorker';
@@ -59,6 +60,7 @@ function useAppCoreHooks() {
   const [injectFloodOpen, setInjectFloodOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>('overview');
   const activeScenarioRef = useRef<ScenarioPack | null>(null);
+  const isLiveModeRef = useRef(false);
   const liveWeatherBridgeRef = useRef<WeatherHazardReading[] | null>(null);
   const executeBenchmarkRef = useRef<() => void>(() => undefined);
 
@@ -68,6 +70,7 @@ function useAppCoreHooks() {
     liveWeatherEnabled,
     liveWeatherRef: liveWeatherBridgeRef,
     activeScenarioRef,
+    isLiveModeRef,
     executeBenchmark: () => executeBenchmarkRef.current(),
     advanceAutoPlayOnTick: autoPlay.advanceAutoPlayOnTick,
     stopAutoPlay: autoPlay.stopAutoPlay,
@@ -98,6 +101,7 @@ function useAppCoreHooks() {
     activeTab,
     setActiveTab,
     activeScenarioRef,
+    isLiveModeRef,
     autoPlay,
     loop,
     benchmark,
@@ -107,7 +111,16 @@ function useAppCoreHooks() {
 
 function useAppOrchestration() {
   const core = useAppCoreHooks();
-  const { loop, benchmark, live, autoPlay, onlineMode, rateLimited, activeScenarioRef } = core;
+  const {
+    loop,
+    benchmark,
+    live,
+    autoPlay,
+    onlineMode,
+    rateLimited,
+    activeScenarioRef,
+    isLiveModeRef,
+  } = core;
 
   const commander = useCommander({
     simState: loop.simState,
@@ -150,6 +163,9 @@ function useAppOrchestration() {
   useEffect(() => {
     activeScenarioRef.current = scenario.activeScenario;
   }, [scenario.activeScenario, activeScenarioRef]);
+  useEffect(() => {
+    isLiveModeRef.current = scenario.scenarioChoice === 'live-andhra';
+  }, [scenario.scenarioChoice, isLiveModeRef]);
 
   const liveNextUpdateSec = useLiveAutoRefresh(
     scenario.scenarioChoice === 'live-andhra',
@@ -213,8 +229,28 @@ function buildTopBarProps(app: ReturnType<typeof useAppOrchestration>) {
   };
 }
 
+function useWelcomeDialogState() {
+  const [welcomeOpen, setWelcomeOpen] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('reliefswarm_welcome_seen') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const dismissWelcome = () => {
+    try {
+      window.sessionStorage.setItem('reliefswarm_welcome_seen', '1');
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+    setWelcomeOpen(false);
+  };
+  return { welcomeOpen, dismissWelcome };
+}
+
 export function App() {
   const app = useAppOrchestration();
+  const { welcomeOpen, dismissWelcome } = useWelcomeDialogState();
   const routeCount = app.loop.snapshot ? Object.keys(app.loop.snapshot.pairs).length : 0;
   const routeProvider = app.loop.snapshot ? app.loop.snapshot.provider : null;
   const { srAlert, srStatus } = buildScreenReaderTexts(
@@ -263,6 +299,14 @@ export function App() {
         loadingReplay={app.scenario.loadingReplay}
         onSelect={(choice) => void app.scenario.handleSelectScenario(choice)}
         onClose={() => app.scenario.setEventPickerOpen(false)}
+      />
+      <WelcomeModal
+        open={welcomeOpen}
+        onExploreManually={dismissWelcome}
+        onStartGuidedDemo={() => {
+          dismissWelcome();
+          app.handleToggleAutoPlay();
+        }}
       />
       <FooterBar
         routeCount={routeCount}

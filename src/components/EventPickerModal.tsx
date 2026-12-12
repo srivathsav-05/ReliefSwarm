@@ -94,7 +94,7 @@ function ScenarioOptions({
         badge="Live Feeds"
         badgeClass="bg-warning-container text-on-warning-container border-warning/40"
         icon={<Radio className="w-3.5 h-3.5 text-warning" aria-hidden="true" />}
-        description="Fetches live Open-Meteo rainfall, GloFAS river discharge, and GDACS flood/cyclone alerts (with cached offline fallback). Fleet and stock remain Simulated."
+        description="Live monitoring standby (0 simulated orders) using real-time Open-Meteo rain, GloFAS discharge, and GDACS alerts. Submit a field need or inject a flood to test dispatch."
         selected={currentChoice === 'live-andhra'}
         disabled={loadingReplay}
         onSelect={onSelect}

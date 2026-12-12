@@ -124,6 +124,15 @@ function OverviewTabContent({
           onSelectEvent={onSelectGdacsEvent}
         />
       )}
+      {props.isLiveMode && state.orders.length === 0 && (
+        <div
+          role="status"
+          className="rounded bg-surface border border-outline px-grid-2 py-1.5 text-[11px] font-mono text-on-surface-muted"
+        >
+          Live monitoring standby: 0 simulated orders. Report a need below or inject a flood to test
+          dispatch under current weather.
+        </div>
+      )}
       <ReportNeedForm
         onlineMode={onlineMode}
         lastIntakeNotice={lastIntakeNotice}
@@ -166,7 +175,7 @@ function RightPanelBody(props: RightPanelProps) {
       {activeTab === 'overview' && (
         <OverviewTabContent props={props} intakePlaceholder={intakePlaceholder} />
       )}
-      {activeTab === 'orders' && <OrdersTab orders={state.orders} />}
+      {activeTab === 'orders' && <OrdersTab orders={state.orders} isLiveMode={props.isLiveMode} />}
       {activeTab === 'suppliers' && <SuppliersTab suppliers={state.suppliers} />}
       {activeTab === 'benchmark' && (
         <BenchmarkTab

@@ -21,6 +21,7 @@ interface UseSimulationLoopParams {
   liveWeatherEnabled: boolean;
   liveWeatherRef: MutableRefObject<WeatherHazardReading[] | null>;
   activeScenarioRef: MutableRefObject<ScenarioPack | null>;
+  isLiveModeRef?: MutableRefObject<boolean>;
   executeBenchmark: () => void;
   advanceAutoPlayOnTick: (
     next: SimulationState,
@@ -153,6 +154,7 @@ function useSimulationEffects(
     liveWeatherEnabled,
     liveWeatherRef,
     activeScenarioRef,
+    isLiveModeRef,
     executeBenchmark,
     advanceAutoPlayOnTick,
     setSnapshot,
@@ -195,7 +197,7 @@ function useSimulationEffects(
           weather: weatherRef.current,
           liveWeather: onlineMode && liveWeatherEnabled ? liveWeatherRef.current : null,
           geminiCache: geminiCacheRef.current,
-          scenarioRequests: activeScenarioRef.current?.requests,
+          scenarioRequests: isLiveModeRef?.current ? [] : activeScenarioRef.current?.requests,
           advanceAutoPlayOnTick,
           executeBenchmark,
         })
@@ -208,6 +210,7 @@ function useSimulationEffects(
     liveWeatherEnabled,
     liveWeatherRef,
     activeScenarioRef,
+    isLiveModeRef,
     executeBenchmark,
     advanceAutoPlayOnTick,
     snapshotRef,
