@@ -45,18 +45,24 @@ export async function fetchLiveHazardsFeed(params: {
   points: Array<{ id: string; name: string; lat: number; lng: number }>;
   centerLat: number;
   centerLng: number;
+  forceFresh?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<LiveHazardsFeed> {
-  const { points, centerLat, centerLng, fetchImpl } = params;
+  const { points, centerLat, centerLng, forceFresh = false, fetchImpl } = params;
   const doFetch = fetchImpl ?? fetch;
 
   try {
-    const res = await doFetch('/api/live-hazards', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ points, centerLat, centerLng }),
-      signal: AbortSignal.timeout(9000),
-    });
+    const res = forceFresh
+      ? await doFetch('/api/live-hazards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ points, centerLat, centerLng }),
+          signal: AbortSignal.timeout(12000),
+        })
+      : await doFetch('/api/live-hazards', {
+          method: 'GET',
+          signal: AbortSignal.timeout(12000),
+        });
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
       return buildUnavailableFeed(errBody.error ?? `HTTP ${res.status}`);

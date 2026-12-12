@@ -114,7 +114,7 @@ function OverviewTabContent({
   } = props;
   return (
     <>
-      {liveFeed && onRefreshLive && (
+      {liveFeed && onRefreshLive ? (
         <LiveHazardsCard
           feed={liveFeed}
           refreshing={liveRefreshing}
@@ -123,6 +123,15 @@ function OverviewTabContent({
           selectedEventId={selectedGdacsId}
           onSelectEvent={onSelectGdacsEvent}
         />
+      ) : (
+        props.isLiveMode && (
+          <div
+            role="status"
+            className="rounded bg-surface border border-outline p-grid-2 text-[11px] font-mono text-on-surface-muted"
+          >
+            Live Hazards: Fetching Open-Meteo rainfall, GloFAS discharge, and GDACS alerts...
+          </div>
+        )
       )}
       {props.isLiveMode ? (
         <div

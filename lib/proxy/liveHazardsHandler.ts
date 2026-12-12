@@ -48,7 +48,7 @@ const DEFAULT_SAMPLE_POINTS: LiveSamplePointInput[] = [
   { id: 'ap_kurnool', name: 'Kurnool / Northwest', lat: 15.8281, lng: 78.0373 },
 ];
 
-const FEED_TIMEOUT_MS = 7000;
+const FEED_TIMEOUT_MS = 8500;
 
 function parsePoints(body: Record<string, unknown>): LiveSamplePointInput[] {
   if (!Array.isArray(body.points) || body.points.length === 0) return DEFAULT_SAMPLE_POINTS;
@@ -89,8 +89,10 @@ async function parseRainResult(
       const mm = Number((entry?.current?.rain ?? entry?.current?.precipitation ?? 0).toFixed(2));
       return { ...pt, mmPerHour: mm };
     });
-  } catch {
-    errors.push('Open-Meteo rainfall: invalid JSON');
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    errors.push(isTimeout ? 'Open-Meteo rainfall: timeout' : 'Open-Meteo rainfall: invalid JSON');
     return null;
   }
 }
@@ -117,8 +119,10 @@ async function parseDischargeResult(
     if (vals.length > 0) return Number(Math.max(...vals).toFixed(2));
     errors.push('GloFAS discharge: no daily readings');
     return null;
-  } catch {
-    errors.push('GloFAS discharge: invalid JSON');
+  } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+    errors.push(isTimeout ? 'GloFAS discharge: timeout' : 'GloFAS discharge: invalid JSON');
     return null;
   }
 }
