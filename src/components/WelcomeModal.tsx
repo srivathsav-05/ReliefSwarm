@@ -10,19 +10,19 @@ interface WelcomeModalProps {
 const WELCOME_STEPS = [
   {
     title: '1. 4-Agent Negotiation',
-    body: 'Press Start to watch Weather, Supply & Triage, Route Safety, and Dispatcher coordinate relief orders live on the Negotiation Feed. Every dispatch records its confidence score and agent thread.',
+    body: 'Press Start in the top bar to watch Weather, Supply & Triage, Route Safety, and Dispatcher coordinate relief orders live on the Negotiation Feed. Every dispatch records its confidence score and agent thread.',
   },
   {
     title: '2. Flood Rerouting & Human Gate',
-    body: 'Click Inject Flood or GPS Dropout to watch routes bend around active flood zones. Low-confidence or high-risk dispatches pause for the Human Commander with a 20-second safety timer.',
+    body: 'Click Inject Flood or GPS Dropout in the top bar to watch routes bend around active flood zones. Low-confidence or high-risk dispatches pause for the Human Commander with a 20-second safety timer.',
   },
   {
     title: '3. Two Disaster Scenarios + Live Monitor',
-    body: 'Switch in the Top Bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS monitoring standby with 0 fake orders).',
+    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS monitoring standby with 0 fake orders).',
   },
   {
-    title: '4. Voice/Photo Intake & Benchmark',
-    body: 'Report new needs by text, Record Voice, or flood Photo in Online mode, or open the Benchmark tab to run 30 seeded flood tests in a Web Worker (0 trucks caught in floods).',
+    title: '4. Voice/Photo Intake, Benchmark & AP Scope',
+    body: 'Report new needs by text, Record Voice, or flood Photo in Online mode, or open the Benchmark tab to run 30 seeded flood tests in a Web Worker (0 trucks caught in floods). Note: the current operating area is built specifically for Andhra Pradesh (Vijayawada & Nellore).',
   },
 ] as const;
 
