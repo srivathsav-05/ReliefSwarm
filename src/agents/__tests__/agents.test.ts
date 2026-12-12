@@ -124,8 +124,9 @@ describe('Phase 1-3 Real 4-Agent + In-Tick Message Bus Architecture', () => {
       routeSafetyAgent,
       dispatcherAgent,
     ]) {
-      agent.observe(ctx);
-      const msgs = agent.act(ctx, bus.getInbox(agent.role));
+      const inbox = bus.getInbox(agent.role);
+      agent.observe(ctx, inbox);
+      const msgs = agent.act(ctx, inbox);
       bus.publishAll(msgs);
     }
 
@@ -186,5 +187,104 @@ describe('Phase 1-3 Real 4-Agent + In-Tick Message Bus Architecture', () => {
       newEntries.some((e) => e.agent === 'weather' && e.agentLabel === 'Weather & Hazard')
     ).toBe(true);
     expect(newEntries.every((e) => e.id.startsWith('feed_') && e.agentLabel.length > 0)).toBe(true);
+  });
+
+  it('reconciles a RouteSafety veto by requesting a safe fallback supplier from Supply & Triage', () => {
+    const state = createInitialSimulationState();
+    const bus = new InTickMessageBus();
+    const ctx: AgentTickContext = {
+      prevState: state,
+      dtSimSeconds: 10,
+      nextSimTime: 10,
+      snapshot: routesSnapshot,
+      weatherSnapshot,
+      liveWeatherReadings: null,
+      geminiCache: null,
+      scenarioRequests: [],
+      suppliers: state.suppliers.map((s) => ({
+        ...s,
+        stock: { ...s.stock },
+        reserved: { ...s.reserved },
+      })),
+      sites: state.sites.map((s) => ({ ...s })),
+      trucks: [
+        {
+          ...state.trucks[0],
+          cargo: { ...state.trucks[0].cargo },
+          stops: [],
+        },
+      ],
+      orders: [
+        {
+          id: 'ord_fallback_test',
+          siteId: 'site_ggh',
+          siteName: 'GGH Vijayawada',
+          siteTier: 'Hospital',
+          item: 'Water',
+          quantity: 40,
+          fulfilledQuantity: 0,
+          reservedQuantity: 0,
+          status: 'created',
+          createdAtSimSec: 0,
+          reservedAtSimSec: null,
+          pickedUpAtSimSec: null,
+          deliveredAtSimSec: null,
+          assignedTruckId: null,
+          assignedSupplierId: null,
+        },
+      ],
+      triggeredRequestIds: [],
+      commanderQueue: [],
+      rejectedCooldowns: [],
+      activeFloods: [],
+      weatherReadings: [],
+      lastWeatherPollSimSec: 0,
+      assignedPlans: [],
+      claimedOrderIndices: new Set<number>(),
+      allOptionsByTruck: new Map(),
+      newDecisions: [],
+      decisionCounter: 0,
+      autonomousDelta: 0,
+      dispatchesDelta: 0,
+      trucksCaughtDelta: 0,
+      latestHazardMessage: null,
+    };
+
+    // Put heavy rain near suppliers[0] only after supplyTriageAgent picks it, or inject a veto for suppliers[0]
+    supplyTriageAgent.observe(ctx, []);
+    const proposals = supplyTriageAgent.act(ctx, []);
+    bus.publishAll(proposals);
+    expect(ctx.assignedPlans.length).toBe(1);
+    const chosenSupId = ctx.assignedPlans[0].primaryCandidate.alt.supplierId;
+    const altSup = ctx.suppliers.find((s) => s.id !== chosenSupId && s.stock.Water >= 40);
+    expect(altSup).toBeDefined();
+
+    // Simulate Route Safety vetoing the chosen supplier proposal
+    bus.publish({
+      id: 'rt_veto_manual',
+      kind: 'RouteAssessment',
+      from: 'route',
+      fromLabel: 'Route Safety',
+      simTimeSec: 10,
+      truckId: ctx.assignedPlans[0].truck.id,
+      orderId: 'ord_fallback_test',
+      verdict: 'veto',
+      reason: 'High-risk rainfall near primary supplier',
+      threadKey: proposals[0].threadKey!,
+      summary: 'VETO: primary supplier leg crosses high-risk zone.',
+    });
+
+    const dispInbox = bus.getInbox('dispatcher');
+    dispatcherAgent.observe(ctx, dispInbox);
+    const dispMsgs = dispatcherAgent.act(ctx, dispInbox);
+    bus.publishAll(dispMsgs);
+
+    const reconcileNotice = bus
+      .getAll()
+      .find(
+        (m) => m.kind === 'OperationalNotice' && m.summary.includes('Fallback supplier selected')
+      );
+    expect(reconcileNotice).toBeDefined();
+    expect(ctx.assignedPlans[0].primaryCandidate.alt.supplierId).not.toBe(chosenSupId);
   });
 });

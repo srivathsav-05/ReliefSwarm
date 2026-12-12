@@ -1,5 +1,8 @@
+import { makePairKey } from '../engine/routeLookup';
+import type { CandidateTrip } from '../engine/sim/candidateEval';
 import { finalizeTruckDispatch } from '../engine/sim/dispatchGate';
 import type { AgentThreadMessage } from '../types/domain';
+import { requestFallbackSupplierPlan } from './supplyTriageAgent';
 import type {
   Agent,
   AgentMessage,
@@ -123,13 +126,69 @@ function reconcileProposal(
   };
 }
 
+function applyVetoFallbackSupplier(
+  ctx: AgentTickContext,
+  vetoMsg: RouteAssessmentMessage
+): AgentMessage | null {
+  const plan = ctx.assignedPlans.find(
+    (p) => p.truck.id === vetoMsg.truckId && p.primaryCandidate.alt.orderId === vetoMsg.orderId
+  );
+  if (!plan) return null;
+  const fallback: CandidateTrip | null = requestFallbackSupplierPlan(ctx, plan);
+  if (!fallback) return null;
+
+  const prevAlt = plan.primaryCandidate.alt;
+  const order = ctx.orders.find((o) => o.id === prevAlt.orderId);
+  const oldSup = ctx.suppliers.find((s) => s.id === prevAlt.supplierId);
+  if (!order || !oldSup) return null;
+
+  const releaseQty = Math.min(prevAlt.quantity, oldSup.reserved[order.item]);
+  oldSup.reserved[order.item] -= releaseQty;
+  oldSup.stock[order.item] += releaseQty;
+
+  const newQty = fallback.deliverableQty;
+  fallback.supplier.stock[order.item] -= newQty;
+  fallback.supplier.reserved[order.item] += newQty;
+  order.reservedQuantity = Math.max(0, order.reservedQuantity - releaseQty) + newQty;
+  order.assignedSupplierId = fallback.supplier.id;
+
+  plan.primaryCandidate = fallback;
+  plan.supplier = fallback.supplier;
+  plan.truck.assignedSupplierId = fallback.supplier.id;
+  if (plan.truck.stops[0]) {
+    plan.truck.stops[0] = {
+      ...plan.truck.stops[0],
+      quantity: newQty,
+      routeKey: makePairKey(fallback.supplier.id, order.siteId),
+      etaMinutes: Number((fallback.toSiteRoute.option.durationSec / 60).toFixed(1)),
+    };
+  }
+  return {
+    id: `reconcile_${plan.truck.id}_${Math.round(ctx.nextSimTime)}`,
+    kind: 'OperationalNotice',
+    from: 'triage',
+    fromLabel: 'Supply & Triage',
+    simTimeSec: ctx.nextSimTime,
+    threadKey: vetoMsg.threadKey,
+    summary: `Fallback supplier selected after veto: ${plan.truck.name} switched from ${oldSup.name} to ${fallback.supplier.name} (${newQty} ${order.item}).`,
+  };
+}
+
 /** Dispatcher Agent: reconciles SupplyProposals and RouteAssessments, gates confidence, and emits DispatchDecision or Escalation. */
 export const dispatcherAgent: Agent = {
   role: 'dispatcher',
   label: 'Dispatcher',
 
-  observe(): void {
-    // Dispatcher reconciles inbox proposals and route assessments in act().
+  observe(ctx: AgentTickContext, inbox: readonly AgentMessage[] = []): void {
+    const vetos = inbox.filter(
+      (m): m is RouteAssessmentMessage => m.kind === 'RouteAssessment' && m.verdict === 'veto'
+    );
+    const notices: AgentMessage[] = [];
+    for (const veto of vetos) {
+      const notice = applyVetoFallbackSupplier(ctx, veto);
+      if (notice) notices.push(notice);
+    }
+    (ctx as { _reconcileNotices?: AgentMessage[] })._reconcileNotices = notices;
   },
 
   act(ctx: AgentTickContext, inbox: readonly AgentMessage[]): AgentMessage[] {
@@ -137,7 +196,9 @@ export const dispatcherAgent: Agent = {
     const assessments = inbox.filter(
       (m): m is RouteAssessmentMessage => m.kind === 'RouteAssessment'
     );
-    const out: AgentMessage[] = [];
+    const out: AgentMessage[] = [
+      ...((ctx as { _reconcileNotices?: AgentMessage[] })._reconcileNotices ?? []),
+    ];
     for (const prop of proposals) {
       const msg = reconcileProposal(
         ctx,

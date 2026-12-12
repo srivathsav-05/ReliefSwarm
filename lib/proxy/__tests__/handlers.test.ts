@@ -197,6 +197,47 @@ describe('handleOrsProxy', () => {
     for (let i = 0; i < 5; i += 1) expect((await call()).status).toBe(200);
     expect((await call()).status).toBe(429);
   });
+
+  it('accepts coordinates inside the Nellore operating bounding box', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(
+      jsonResponse(200, {
+        features: [
+          {
+            properties: { summary: { duration: 420, distance: 3100 } },
+            geometry: {
+              coordinates: [
+                [79.946, 14.432],
+                [80.1235, 14.4712],
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const res = await handleOrsProxy({
+      ip: '10.10.10.10',
+      body: {
+        coordinates: [
+          [79.946, 14.432],
+          [80.1235, 14.4712],
+        ],
+      },
+      apiKey: 'k',
+      fetchImpl,
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects oversized pre-parsed JSON objects in parseJsonBody', async () => {
+    const res = await handleOrsProxy({
+      ip: '11.11.11.11',
+      body: { coordinates: [GGH, AUTONAGAR], junk: 'x'.repeat(70 * 1024) },
+      apiKey: 'k',
+      fetchImpl: vi.fn(),
+    });
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/too large/i);
+  });
 });
 
 describe('handleGeminiProxy', () => {
@@ -241,6 +282,20 @@ describe('handleGeminiProxy', () => {
     });
     expect(failed.status).toBe(502);
     expect(JSON.stringify(failed.body)).not.toContain('network down');
+  });
+
+  it('rejects non-base64 media payloads with HTTP 400', async () => {
+    const res = await handleGeminiProxy({
+      ip: '5.5.5.5',
+      body: {
+        task: 'voice_intake',
+        prompt: 'help',
+        media: { mimeType: 'audio/webm', data: 'not!valid*base64###' },
+      },
+      apiKey: 'k',
+      fetchImpl: vi.fn(),
+    });
+    expect(res.status).toBe(400);
   });
 });
 

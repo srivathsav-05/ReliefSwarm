@@ -69,8 +69,9 @@ export function stepSimulation(
   };
 
   for (const agent of TICK_AGENTS) {
-    agent.observe(ctx);
-    const produced = agent.act(ctx, bus.getInbox(agent.role));
+    const inbox = bus.getInbox(agent.role);
+    agent.observe(ctx, inbox);
+    const produced = agent.act(ctx, inbox);
     bus.publishAll(produced);
   }
 

@@ -133,6 +133,6 @@ export interface AgentTickContext {
 export interface Agent {
   readonly role: AgentRole;
   readonly label: string;
-  observe(ctx: AgentTickContext): void;
+  observe(ctx: AgentTickContext, inbox?: readonly AgentMessage[]): void;
   act(ctx: AgentTickContext, inbox: readonly AgentMessage[]): AgentMessage[];
 }

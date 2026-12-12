@@ -37,10 +37,11 @@ export function markBlockedOrders(params: {
   const { orders, sites, suppliers, snapshot, activeFloods, weatherReadings, emitAgentEvent } =
     params;
   if (activeFloods.length === 0) return;
+  const siteById = new Map(sites.map((s) => [s.id, s]));
   for (const ord of orders) {
     const unreserved = ord.quantity - ord.fulfilledQuantity - ord.reservedQuantity;
     if ((ord.status === 'created' || ord.status === 'partially_delivered') && unreserved > 0) {
-      const site = sites.find((s) => s.id === ord.siteId);
+      const site = siteById.get(ord.siteId);
       if (!site) continue;
       const blockingName = findBlockingFloodNameForSite(
         site,
@@ -93,6 +94,7 @@ function buildHungarianInputs(params: {
   const candidateLookup = new Map<string, CandidateTrip>();
   const costMatrix: number[][] = [];
   const truckAllOptions = new Map<number, CandidateTrip[]>();
+  const siteById = new Map(sites.map((s) => [s.id, s]));
 
   for (let r = 0; r < idleTruckIndices.length; r += 1) {
     const truckIdx = idleTruckIndices[r];
@@ -101,7 +103,7 @@ function buildHungarianInputs(params: {
     for (let c = 0; c < openOrderIndices.length; c += 1) {
       const orderIdx = openOrderIndices[c];
       const order = orders[orderIdx];
-      const site = sites.find((s) => s.id === order.siteId);
+      const site = siteById.get(order.siteId);
       const evalResult = site
         ? evaluateTruckOrderOption(
             trucks[truckIdx],
@@ -158,11 +160,14 @@ function reserveMatchedRound1Plans(params: {
   } = params;
   const claimedOrderIndices = new Set<number>();
   const assignedTrucks: AssignedTruckPlan[] = [];
+  const siteById = new Map(sites.map((s) => [s.id, s]));
   for (const m of matched) {
     const candidate = candidateLookup.get(`${m.row}:${m.col}`);
     if (!candidate) continue;
     const truck = trucks[candidate.truckIndex];
     const order = orders[candidate.orderIndex];
+    const site = siteById.get(order.siteId);
+    if (!site) continue;
     const sup = candidate.supplier;
     const cap = scarcityCaps.get(candidate.orderIndex) ?? order.quantity;
     const reserveQty = Math.min(
@@ -182,7 +187,6 @@ function reserveMatchedRound1Plans(params: {
     if (order.reservedAtSimSec === null) order.reservedAtSimSec = nextSimTime;
     claimedOrderIndices.add(candidate.orderIndex);
 
-    const site = sites.find((s) => s.id === order.siteId)!;
     truck.assignedSupplierId = sup.id;
     truck.stops = [
       {

@@ -3,7 +3,7 @@ import { checkAndRecordRateLimit } from './rateLimit.js';
 export const ORS_DIRECTIONS_URL =
   'https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson';
 
-// Input limits. The proxy only serves the Vijayawada operating area, so a leaked
+// Input limits. The proxy serves Vijayawada and Nellore operating areas, so a leaked
 // URL cannot be used as a free worldwide routing or LLM endpoint.
 export const OPERATING_BBOX = {
   minLng: 80.45,
@@ -11,6 +11,13 @@ export const OPERATING_BBOX = {
   minLat: 16.35,
   maxLat: 16.7,
 } as const;
+export const NELLORE_BBOX = {
+  minLng: 79.75,
+  maxLng: 80.25,
+  minLat: 14.15,
+  maxLat: 14.7,
+} as const;
+export const OPERATING_BBOXES = [OPERATING_BBOX, NELLORE_BBOX] as const;
 export const MAX_ROUTE_COORDINATES = 5;
 export const MAX_POLYGON_VERTICES = 200;
 export const MAX_AVOID_POLYGONS = 10;
@@ -74,7 +81,12 @@ export function parseJsonBody(
       return { ok: false, error: 'Request body is not valid JSON' };
     }
   }
-  if (isPlainObject(raw)) return { ok: true, value: raw };
+  if (isPlainObject(raw)) {
+    if (JSON.stringify(raw).length > maxBytes) {
+      return { ok: false, error: 'Request body too large' };
+    }
+    return { ok: true, value: raw };
+  }
   return { ok: false, error: 'Request body must be a JSON object' };
 }
 
@@ -85,15 +97,16 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 function isPositionInArea(value: unknown): value is Position {
   if (!Array.isArray(value) || value.length !== 2) return false;
   const [lng, lat] = value;
-  return (
-    typeof lng === 'number' &&
-    typeof lat === 'number' &&
-    Number.isFinite(lng) &&
-    Number.isFinite(lat) &&
-    lng >= OPERATING_BBOX.minLng &&
-    lng <= OPERATING_BBOX.maxLng &&
-    lat >= OPERATING_BBOX.minLat &&
-    lat <= OPERATING_BBOX.maxLat
+  if (
+    typeof lng !== 'number' ||
+    typeof lat !== 'number' ||
+    !Number.isFinite(lng) ||
+    !Number.isFinite(lat)
+  ) {
+    return false;
+  }
+  return OPERATING_BBOXES.some(
+    (b) => lng >= b.minLng && lng <= b.maxLng && lat >= b.minLat && lat <= b.maxLat
   );
 }
 

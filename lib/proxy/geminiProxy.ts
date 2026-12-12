@@ -60,6 +60,8 @@ function sanitizePromptText(
   return { ok: true, value: prompt };
 }
 
+const BASE64_REGEX = /^[A-Za-z0-9+/=]+$/;
+
 function validateMediaField(
   task: GeminiTask,
   rawMedia: unknown
@@ -72,7 +74,12 @@ function validateMediaField(
   const mimeType =
     typeof rawMedia.mimeType === 'string' ? rawMedia.mimeType.split(';')[0].trim() : '';
   const data = typeof rawMedia.data === 'string' ? rawMedia.data.trim() : '';
-  if (!ALLOWED_MEDIA_MIMES.has(mimeType) || data.length < 8 || data.length > MAX_MEDIA_BODY_BYTES) {
+  if (
+    !ALLOWED_MEDIA_MIMES.has(mimeType) ||
+    data.length < 8 ||
+    data.length > MAX_MEDIA_BODY_BYTES ||
+    !BASE64_REGEX.test(data)
+  ) {
     return { ok: false, error: 'Invalid or oversized media payload' };
   }
   return { ok: true, value: { mimeType, data } };
@@ -175,16 +182,23 @@ async function callGeminiModel(
 
 const JSON_GEMINI_TASKS = new Set<GeminiTask>(['parse_order', 'photo_hazard', 'voice_intake']);
 
+function isGeminiMediaRequest(body: unknown): boolean {
+  if (typeof body === 'string') {
+    return body.includes('"photo_hazard"') || body.includes('"voice_intake"');
+  }
+  return isPlainObject(body) && (body.task === 'photo_hazard' || body.task === 'voice_intake');
+}
+
 export async function handleGeminiProxy(params: {
   ip: string;
   body: unknown;
   apiKey?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ProxyResponse> {
-  const isMediaPayload =
-    typeof params.body === 'string' &&
-    (params.body.includes('"photo_hazard"') || params.body.includes('"voice_intake"'));
-  const parsed = parseJsonBody(params.body, isMediaPayload ? MAX_MEDIA_BODY_BYTES : MAX_BODY_BYTES);
+  const parsed = parseJsonBody(
+    params.body,
+    isGeminiMediaRequest(params.body) ? MAX_MEDIA_BODY_BYTES : MAX_BODY_BYTES
+  );
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
   const input = validateGeminiBody(parsed.value);
   if (!input.ok) return { status: 400, body: { error: input.error } };
@@ -209,9 +223,9 @@ export async function handleGeminiProxy(params: {
 
   const jsonMode = JSON_GEMINI_TASKS.has(input.task);
   const timeoutMs = input.media ? 55_000 : 12_000;
-  for (const model of ['gemini-2.5-flash']) {
-    const out = await callGeminiModel(doFetch, model, key, parts, { timeoutMs, jsonMode });
-    if (out) return out;
-  }
-  return { status: 502, body: { error: 'AI service request failed' } };
+  const out = await callGeminiModel(doFetch, 'gemini-2.5-flash', key, parts, {
+    timeoutMs,
+    jsonMode,
+  });
+  return out ?? { status: 502, body: { error: 'AI service request failed' } };
 }

@@ -1,6 +1,54 @@
+import {
+  evaluateTruckOrderOption,
+  type AssignedTruckPlan,
+  type CandidateTrip,
+} from '../engine/sim/candidateEval';
 import { buildAssignedTruckPlans } from '../engine/sim/planning';
 import { planSupplierTransfers, type CreatedTransferInfo } from '../engine/sim/transfers';
 import type { Agent, AgentMessage, AgentTickContext } from './types';
+
+/** Evaluates a safe fallback supplier for a vetoed proposal when requested by the Dispatcher. */
+export function requestFallbackSupplierPlan(
+  ctx: AgentTickContext,
+  vetoedPlan: AssignedTruckPlan
+): CandidateTrip | null {
+  const prevAlt = vetoedPlan.primaryCandidate.alt;
+  const order = ctx.orders.find((o) => o.id === prevAlt.orderId);
+  const site = ctx.sites.find((s) => s.id === order?.siteId);
+  if (!order || !site) return null;
+
+  const altSuppliers = ctx.suppliers.filter(
+    (s) => s.id !== prevAlt.supplierId && s.stock[order.item] > 0
+  );
+  if (altSuppliers.length === 0) return null;
+
+  const unreservedOrder = {
+    ...order,
+    reservedQuantity: Math.max(0, order.reservedQuantity - prevAlt.quantity),
+  };
+  const evalResult = evaluateTruckOrderOption(
+    vetoedPlan.truck,
+    unreservedOrder,
+    site,
+    altSuppliers,
+    ctx.nextSimTime,
+    ctx.snapshot,
+    ctx.activeFloods,
+    ctx.weatherReadings,
+    prevAlt.quantity,
+    ctx.rejectedCooldowns
+  );
+  if (!evalResult || evalResult.crossesHighRiskZone) return null;
+
+  return {
+    truckIndex: Math.max(
+      0,
+      ctx.trucks.findIndex((t) => t.id === vetoedPlan.truck.id)
+    ),
+    orderIndex: vetoedPlan.primaryCandidate.orderIndex,
+    ...evalResult,
+  };
+}
 
 /** Supply & Triage Agent: scores relief urgency, runs Hungarian assignment + multi-stop, and emits SupplyProposal messages. */
 export const supplyTriageAgent: Agent = {
