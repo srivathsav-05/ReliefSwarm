@@ -63,40 +63,40 @@ function CommanderDockHeader({
   const isSimulated = /\(Simulated\)\s*$/i.test(truckName);
   const shortTruckName = truckName.replace(/\s*\(Simulated\)\s*$/i, '');
   return (
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-center gap-1.5 min-w-0">
-        <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
-        <h2
-          id="commander-dock-title"
-          title={`Human Commander: ${truckName}`}
-          className="font-title text-title-sm text-on-surface flex min-w-0 gap-1"
-        >
-          <span className="truncate">Human Commander:</span>
-          <span className="shrink-0 whitespace-nowrap">{shortTruckName}</span>
-        </h2>
-        {isSimulated && (
-          <span
-            title="Simulated fleet vehicle"
-            className="font-mono text-[10px] px-1 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted shrink-0"
+    <div className="space-y-0.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
+          <h2
+            id="commander-dock-title"
+            title={`Human Commander: ${truckName}`}
+            className="font-title text-title-sm text-on-surface flex min-w-0 gap-1"
           >
-            Sim
-          </span>
-        )}
-      </div>
-      <div className="flex items-center gap-1.5 shrink-0">
-        {remainingQueued > 0 && (
-          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
-            +{remainingQueued} queued
-          </span>
-        )}
+            <span className="truncate">Human Commander:</span>
+            <span className="shrink-0 whitespace-nowrap">{shortTruckName}</span>
+          </h2>
+          {isSimulated && (
+            <span
+              title="Simulated fleet vehicle"
+              className="font-mono text-[10px] px-1 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted shrink-0"
+            >
+              Sim
+            </span>
+          )}
+        </div>
         <span
           aria-hidden="true"
-          className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container"
+          className="inline-flex items-center gap-1 font-mono text-mono-sm px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container shrink-0"
         >
           <Clock className="w-3 h-3" />
           <span>{secondsLeft}s</span>
         </span>
       </div>
+      {remainingQueued > 0 && (
+        <div className="pl-5 font-mono text-[10px] text-on-surface-muted">
+          +{remainingQueued} more {remainingQueued === 1 ? 'request' : 'requests'} queued
+        </div>
+      )}
     </div>
   );
 }
