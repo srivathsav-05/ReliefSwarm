@@ -16,6 +16,7 @@ function buildNegotiationThread(
   latestHazard: HazardUpdateMessage | null,
   prop: SupplyProposalMessage,
   assessment: RouteAssessmentMessage | undefined,
+  reconcileNotice: AgentMessage | undefined,
   outcome: AgentMessage
 ): AgentThreadMessage[] {
   const thread: AgentThreadMessage[] = [];
@@ -41,6 +42,14 @@ function buildNegotiationThread(
       summary: assessment.summary,
     });
   }
+  if (reconcileNotice) {
+    thread.push({
+      role: reconcileNotice.from,
+      label: reconcileNotice.fromLabel,
+      kind: reconcileNotice.kind,
+      summary: reconcileNotice.summary,
+    });
+  }
   thread.push({
     role: outcome.from,
     label: outcome.fromLabel,
@@ -53,7 +62,8 @@ function buildNegotiationThread(
 function reconcileProposal(
   ctx: AgentTickContext,
   prop: SupplyProposalMessage,
-  assessment: RouteAssessmentMessage | undefined
+  assessment: RouteAssessmentMessage | undefined,
+  reconcileNotice: AgentMessage | undefined
 ): AgentMessage | null {
   const plan = ctx.assignedPlans.find(
     (p) => p.truck.id === prop.truckId && p.primaryCandidate.alt.orderId === prop.orderId
@@ -99,6 +109,7 @@ function reconcileProposal(
       ctx.latestHazardMessage,
       prop,
       assessment,
+      reconcileNotice,
       outcomeMsg
     );
     return outcomeMsg;
@@ -134,20 +145,24 @@ function applyVetoFallbackSupplier(
   const plan = ctx.assignedPlans.find(
     (p) => p.truck.id === vetoMsg.truckId && p.primaryCandidate.alt.orderId === vetoMsg.orderId
   );
-  if (!plan) return null;
+  if (!plan || plan.additionalStops.length > 0) return null;
 
   const prevAlt = plan.primaryCandidate.alt;
   const order = ctx.orders.find((o) => o.id === prevAlt.orderId);
   const oldSup = ctx.suppliers.find((s) => s.id === prevAlt.supplierId);
   if (!order || !oldSup) return null;
 
+  const newQty = Math.min(fallback.deliverableQty, fallback.supplier.stock[order.item]);
+  if (newQty <= 0) return null;
+
   const releaseQty = Math.min(prevAlt.quantity, oldSup.reserved[order.item]);
   oldSup.reserved[order.item] -= releaseQty;
   oldSup.stock[order.item] += releaseQty;
 
-  const newQty = fallback.deliverableQty;
   fallback.supplier.stock[order.item] -= newQty;
   fallback.supplier.reserved[order.item] += newQty;
+  fallback.deliverableQty = newQty;
+  fallback.alt = { ...fallback.alt, quantity: newQty };
   order.reservedQuantity = Math.max(0, order.reservedQuantity - releaseQty) + newQty;
   order.assignedSupplierId = fallback.supplier.id;
 
@@ -187,7 +202,7 @@ export const dispatcherAgent: Agent = {
       const plan = ctx.assignedPlans.find(
         (p) => p.truck.id === veto.truckId && p.primaryCandidate.alt.orderId === veto.orderId
       );
-      if (!plan) continue;
+      if (!plan || plan.additionalStops.length > 0) continue;
       const fallback = requestFallbackSupplierPlan(ctx, plan);
       if (fallback) pending.push({ veto, fallback });
     }
@@ -196,9 +211,13 @@ export const dispatcherAgent: Agent = {
 
   act(ctx: AgentTickContext, inbox: readonly AgentMessage[]): AgentMessage[] {
     const out: AgentMessage[] = [];
+    const fallbackByThread = new Map<string, AgentMessage>();
     for (const item of ctx.pendingVetoFallbacks ?? []) {
       const notice = applyVetoFallbackSupplier(ctx, item.veto, item.fallback);
-      if (notice) out.push(notice);
+      if (notice) {
+        out.push(notice);
+        if (notice.threadKey) fallbackByThread.set(notice.threadKey, notice);
+      }
     }
     const proposals = inbox.filter((m): m is SupplyProposalMessage => m.kind === 'SupplyProposal');
     const assessments = inbox.filter(
@@ -208,7 +227,8 @@ export const dispatcherAgent: Agent = {
       const msg = reconcileProposal(
         ctx,
         prop,
-        assessments.find((a) => a.threadKey === prop.threadKey)
+        assessments.find((a) => a.threadKey === prop.threadKey),
+        prop.threadKey ? fallbackByThread.get(prop.threadKey) : undefined
       );
       if (msg) out.push(msg);
     }

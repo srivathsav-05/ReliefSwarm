@@ -182,19 +182,9 @@ async function callGeminiModel(
 
 const JSON_GEMINI_TASKS = new Set<GeminiTask>(['parse_order', 'photo_hazard', 'voice_intake']);
 
-function isGeminiMediaRequest(body: unknown): boolean {
-  if (typeof body === 'string') {
-    if (body.length > MAX_MEDIA_BODY_BYTES) return false;
-    try {
-      const parsed: unknown = JSON.parse(body);
-      return (
-        isPlainObject(parsed) && (parsed.task === 'photo_hazard' || parsed.task === 'voice_intake')
-      );
-    } catch {
-      return false;
-    }
-  }
-  return isPlainObject(body) && (body.task === 'photo_hazard' || body.task === 'voice_intake');
+function getRawBodySize(body: unknown): number {
+  if (typeof body === 'string') return body.length;
+  return isPlainObject(body) ? JSON.stringify(body).length : 0;
 }
 
 export async function handleGeminiProxy(params: {
@@ -203,11 +193,16 @@ export async function handleGeminiProxy(params: {
   apiKey?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ProxyResponse> {
-  const parsed = parseJsonBody(
-    params.body,
-    isGeminiMediaRequest(params.body) ? MAX_MEDIA_BODY_BYTES : MAX_BODY_BYTES
-  );
+  const parsed = parseJsonBody(params.body, MAX_MEDIA_BODY_BYTES);
   if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
+  const rawTask = parsed.value.task;
+  if (
+    rawTask !== 'photo_hazard' &&
+    rawTask !== 'voice_intake' &&
+    getRawBodySize(params.body) > MAX_BODY_BYTES
+  ) {
+    return { status: 400, body: { error: 'Request body too large' } };
+  }
   const input = validateGeminiBody(parsed.value);
   if (!input.ok) return { status: 400, body: { error: input.error } };
 

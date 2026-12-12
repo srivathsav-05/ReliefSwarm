@@ -286,5 +286,111 @@ describe('Phase 1-3 Real 4-Agent + In-Tick Message Bus Architecture', () => {
       );
     expect(reconcileNotice).toBeDefined();
     expect(ctx.assignedPlans[0].primaryCandidate.alt.supplierId).not.toBe(chosenSupId);
+    expect(
+      ctx.newDecisions[0]?.negotiationThread?.some((m) =>
+        m.summary.includes('Fallback supplier selected')
+      )
+    ).toBe(true);
+    expect(ctx.suppliers.every((s) => s.stock.Water >= 0)).toBe(true);
+  });
+
+  it('clamps fallback reservations in act() when two vetoes target the same limited-stock supplier', () => {
+    const state = createInitialSimulationState();
+    const bus = new InTickMessageBus();
+    const ctx: AgentTickContext = {
+      prevState: state,
+      dtSimSeconds: 10,
+      nextSimTime: 10,
+      snapshot: routesSnapshot,
+      weatherSnapshot,
+      liveWeatherReadings: null,
+      geminiCache: null,
+      scenarioRequests: [],
+      suppliers: state.suppliers.map((s) => ({
+        ...s,
+        stock: { ...s.stock, Water: 25 },
+        reserved: { ...s.reserved },
+      })),
+      sites: state.sites.map((s) => ({ ...s })),
+      trucks: state.trucks.slice(0, 2).map((t) => ({ ...t, cargo: { ...t.cargo }, stops: [] })),
+      orders: [
+        {
+          id: 'ord_mv_1',
+          siteId: 'site_ggh',
+          siteName: 'GGH Vijayawada',
+          siteTier: 'Hospital',
+          item: 'Water',
+          quantity: 25,
+          fulfilledQuantity: 0,
+          reservedQuantity: 0,
+          status: 'created',
+          createdAtSimSec: 0,
+          reservedAtSimSec: null,
+          pickedUpAtSimSec: null,
+          deliveredAtSimSec: null,
+          assignedTruckId: null,
+          assignedSupplierId: null,
+        },
+        {
+          id: 'ord_mv_2',
+          siteId: 'site_siddhartha',
+          siteName: 'Siddhartha Medical Relief Ward',
+          siteTier: 'Hospital',
+          item: 'Water',
+          quantity: 25,
+          fulfilledQuantity: 0,
+          reservedQuantity: 0,
+          status: 'created',
+          createdAtSimSec: 0,
+          reservedAtSimSec: null,
+          pickedUpAtSimSec: null,
+          deliveredAtSimSec: null,
+          assignedTruckId: null,
+          assignedSupplierId: null,
+        },
+      ],
+      triggeredRequestIds: [],
+      commanderQueue: [],
+      rejectedCooldowns: [],
+      activeFloods: [],
+      weatherReadings: [],
+      lastWeatherPollSimSec: 0,
+      assignedPlans: [],
+      claimedOrderIndices: new Set<number>(),
+      allOptionsByTruck: new Map(),
+      newDecisions: [],
+      decisionCounter: 0,
+      autonomousDelta: 0,
+      dispatchesDelta: 0,
+      trucksCaughtDelta: 0,
+      latestHazardMessage: null,
+    };
+
+    // Only keep two suppliers; zero out third supplier so both vetoes pick the same fallback
+    ctx.suppliers[2].stock.Water = 0;
+    supplyTriageAgent.observe(ctx, []);
+    const proposals = supplyTriageAgent.act(ctx, []);
+    bus.publishAll(proposals);
+    proposals.forEach((p, i) => {
+      bus.publish({
+        id: `rt_mv_veto_${i}`,
+        kind: 'RouteAssessment',
+        from: 'route',
+        fromLabel: 'Route Safety',
+        simTimeSec: 10,
+        truckId: p.from === 'triage' && p.kind === 'SupplyProposal' ? p.truckId : '',
+        orderId: p.from === 'triage' && p.kind === 'SupplyProposal' ? p.orderId : '',
+        verdict: 'veto',
+        reason: 'Veto primary supplier',
+        threadKey: p.threadKey!,
+        summary: 'VETO',
+      });
+    });
+
+    const dispInbox = bus.getInbox('dispatcher');
+    dispatcherAgent.observe(ctx, dispInbox);
+    dispatcherAgent.act(ctx, dispInbox);
+
+    expect(ctx.suppliers.every((s) => s.stock.Water >= 0)).toBe(true);
   });
 });

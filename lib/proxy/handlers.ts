@@ -94,33 +94,39 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isPositionInArea(value: unknown): value is Position {
+type OperatingBox = (typeof OPERATING_BBOXES)[number];
+
+function isPositionInBox(value: unknown, box: OperatingBox): value is Position {
   if (!Array.isArray(value) || value.length !== 2) return false;
   const [lng, lat] = value;
-  if (
-    typeof lng !== 'number' ||
-    typeof lat !== 'number' ||
-    !Number.isFinite(lng) ||
-    !Number.isFinite(lat)
-  ) {
-    return false;
-  }
-  return OPERATING_BBOXES.some(
-    (b) => lng >= b.minLng && lng <= b.maxLng && lat >= b.minLat && lat <= b.maxLat
+  return (
+    typeof lng === 'number' &&
+    typeof lat === 'number' &&
+    Number.isFinite(lng) &&
+    Number.isFinite(lat) &&
+    lng >= box.minLng &&
+    lng <= box.maxLng &&
+    lat >= box.minLat &&
+    lat <= box.maxLat
   );
 }
 
-function isValidRing(ring: unknown): boolean {
+function isValidRing(ring: unknown, box: OperatingBox): boolean {
   return (
     Array.isArray(ring) &&
     ring.length >= 4 &&
     ring.length <= MAX_POLYGON_VERTICES &&
-    ring.every(isPositionInArea)
+    ring.every((pt) => isPositionInBox(pt, box))
   );
 }
 
-function isValidPolygonRings(rings: unknown): boolean {
-  return Array.isArray(rings) && rings.length >= 1 && rings.length <= 5 && rings.every(isValidRing);
+function isValidPolygonRings(rings: unknown, box: OperatingBox): boolean {
+  return (
+    Array.isArray(rings) &&
+    rings.length >= 1 &&
+    rings.length <= 5 &&
+    rings.every((r) => isValidRing(r, box))
+  );
 }
 
 export type OrsValidation =
@@ -136,7 +142,8 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
   if (!Array.isArray(coords) || coords.length < 2 || coords.length > MAX_ROUTE_COORDINATES) {
     return { ok: false, error: `Provide 2 to ${MAX_ROUTE_COORDINATES} coordinates` };
   }
-  if (!coords.every(isPositionInArea)) {
+  const matchedBox = OPERATING_BBOXES.find((box) => coords.every((c) => isPositionInBox(c, box)));
+  if (!matchedBox) {
     return {
       ok: false,
       error: 'Coordinates must be [lng, lat] inside the Vijayawada or Nellore operating area',
@@ -149,7 +156,7 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
   }
   if (!isPlainObject(avoid)) return { ok: false, error: 'avoidPolygons must be a GeoJSON object' };
 
-  if (avoid.type === 'Polygon' && isValidPolygonRings(avoid.coordinates)) {
+  if (avoid.type === 'Polygon' && isValidPolygonRings(avoid.coordinates, matchedBox)) {
     return {
       ok: true,
       coordinates: coords as Position[],
@@ -161,7 +168,7 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
     Array.isArray(avoid.coordinates) &&
     avoid.coordinates.length >= 1 &&
     avoid.coordinates.length <= MAX_AVOID_POLYGONS &&
-    avoid.coordinates.every(isValidPolygonRings)
+    avoid.coordinates.every((p) => isValidPolygonRings(p, matchedBox))
   ) {
     return {
       ok: true,

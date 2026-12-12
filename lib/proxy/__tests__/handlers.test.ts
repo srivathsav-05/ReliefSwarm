@@ -238,6 +238,17 @@ describe('handleOrsProxy', () => {
     expect(res.status).toBe(400);
     expect((res.body as { error: string }).error).toMatch(/too large/i);
   });
+
+  it('rejects mixing Vijayawada and Nellore coordinates in one route request', async () => {
+    const res = await handleOrsProxy({
+      ip: '12.12.12.12',
+      body: { coordinates: [GGH, [79.946, 14.432]] },
+      apiKey: 'k',
+      fetchImpl: vi.fn(),
+    });
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/Vijayawada or Nellore/i);
+  });
 });
 
 describe('handleGeminiProxy', () => {
