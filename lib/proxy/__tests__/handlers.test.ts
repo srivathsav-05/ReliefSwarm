@@ -297,6 +297,21 @@ describe('handleGeminiProxy', () => {
     });
     expect(res.status).toBe(400);
   });
+
+  it('does not treat a string body containing "photo_hazard" in another field as media', async () => {
+    const oversizedNonMedia = JSON.stringify({
+      task: 'parse_order',
+      prompt: 'photo_hazard ' + 'x'.repeat(70 * 1024),
+    });
+    const res = await handleGeminiProxy({
+      ip: '6.6.6.6',
+      body: oversizedNonMedia,
+      apiKey: 'k',
+      fetchImpl: vi.fn(),
+    });
+    expect(res.status).toBe(400);
+    expect((res.body as { error: string }).error).toMatch(/too large/i);
+  });
 });
 
 describe('createPostHandler (Vercel adapter)', () => {

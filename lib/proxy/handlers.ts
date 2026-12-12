@@ -139,7 +139,7 @@ export function validateOrsBody(body: Record<string, unknown>): OrsValidation {
   if (!coords.every(isPositionInArea)) {
     return {
       ok: false,
-      error: 'Coordinates must be [lng, lat] inside the Vijayawada operating area',
+      error: 'Coordinates must be [lng, lat] inside the Vijayawada or Nellore operating area',
     };
   }
 
@@ -238,13 +238,18 @@ export async function handleOrsProxy(params: {
     };
 
     const routes = (data.features ?? [])
-      .filter((f) => Array.isArray(f.geometry?.coordinates) && f.geometry!.coordinates!.length >= 2)
-      .slice(0, 3)
-      .map((f) => ({
-        durationSec: Math.max(30, Math.round(f.properties?.summary?.duration ?? 180)),
-        distanceMeters: Math.max(50, Math.round(f.properties?.summary?.distance ?? 500)),
-        geometry: f.geometry!.coordinates!,
-      }));
+      .flatMap((f) => {
+        const coords = f.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) return [];
+        return [
+          {
+            durationSec: Math.max(30, Math.round(f.properties?.summary?.duration ?? 180)),
+            distanceMeters: Math.max(50, Math.round(f.properties?.summary?.distance ?? 500)),
+            geometry: coords,
+          },
+        ];
+      })
+      .slice(0, 3);
 
     return { status: 200, body: { routes } };
   } catch {

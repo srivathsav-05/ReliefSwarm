@@ -184,7 +184,15 @@ const JSON_GEMINI_TASKS = new Set<GeminiTask>(['parse_order', 'photo_hazard', 'v
 
 function isGeminiMediaRequest(body: unknown): boolean {
   if (typeof body === 'string') {
-    return body.includes('"photo_hazard"') || body.includes('"voice_intake"');
+    if (body.length > MAX_MEDIA_BODY_BYTES) return false;
+    try {
+      const parsed: unknown = JSON.parse(body);
+      return (
+        isPlainObject(parsed) && (parsed.task === 'photo_hazard' || parsed.task === 'voice_intake')
+      );
+    } catch {
+      return false;
+    }
   }
   return isPlainObject(body) && (body.task === 'photo_hazard' || body.task === 'voice_intake');
 }

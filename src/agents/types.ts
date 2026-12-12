@@ -128,6 +128,7 @@ export interface AgentTickContext {
   dispatchesDelta: number;
   trucksCaughtDelta: number;
   latestHazardMessage: HazardUpdateMessage | null;
+  pendingVetoFallbacks?: Array<{ veto: RouteAssessmentMessage; fallback: CandidateTrip }>;
 }
 
 export interface Agent {

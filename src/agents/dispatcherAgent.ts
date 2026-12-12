@@ -128,14 +128,13 @@ function reconcileProposal(
 
 function applyVetoFallbackSupplier(
   ctx: AgentTickContext,
-  vetoMsg: RouteAssessmentMessage
+  vetoMsg: RouteAssessmentMessage,
+  fallback: CandidateTrip
 ): AgentMessage | null {
   const plan = ctx.assignedPlans.find(
     (p) => p.truck.id === vetoMsg.truckId && p.primaryCandidate.alt.orderId === vetoMsg.orderId
   );
   if (!plan) return null;
-  const fallback: CandidateTrip | null = requestFallbackSupplierPlan(ctx, plan);
-  if (!fallback) return null;
 
   const prevAlt = plan.primaryCandidate.alt;
   const order = ctx.orders.find((o) => o.id === prevAlt.orderId);
@@ -183,22 +182,28 @@ export const dispatcherAgent: Agent = {
     const vetos = inbox.filter(
       (m): m is RouteAssessmentMessage => m.kind === 'RouteAssessment' && m.verdict === 'veto'
     );
-    const notices: AgentMessage[] = [];
+    const pending: Array<{ veto: RouteAssessmentMessage; fallback: CandidateTrip }> = [];
     for (const veto of vetos) {
-      const notice = applyVetoFallbackSupplier(ctx, veto);
-      if (notice) notices.push(notice);
+      const plan = ctx.assignedPlans.find(
+        (p) => p.truck.id === veto.truckId && p.primaryCandidate.alt.orderId === veto.orderId
+      );
+      if (!plan) continue;
+      const fallback = requestFallbackSupplierPlan(ctx, plan);
+      if (fallback) pending.push({ veto, fallback });
     }
-    (ctx as { _reconcileNotices?: AgentMessage[] })._reconcileNotices = notices;
+    ctx.pendingVetoFallbacks = pending;
   },
 
   act(ctx: AgentTickContext, inbox: readonly AgentMessage[]): AgentMessage[] {
+    const out: AgentMessage[] = [];
+    for (const item of ctx.pendingVetoFallbacks ?? []) {
+      const notice = applyVetoFallbackSupplier(ctx, item.veto, item.fallback);
+      if (notice) out.push(notice);
+    }
     const proposals = inbox.filter((m): m is SupplyProposalMessage => m.kind === 'SupplyProposal');
     const assessments = inbox.filter(
       (m): m is RouteAssessmentMessage => m.kind === 'RouteAssessment'
     );
-    const out: AgentMessage[] = [
-      ...((ctx as { _reconcileNotices?: AgentMessage[] })._reconcileNotices ?? []),
-    ];
     for (const prop of proposals) {
       const msg = reconcileProposal(
         ctx,

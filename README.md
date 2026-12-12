@@ -45,7 +45,7 @@ flowchart LR
 
 ## Design principles
 
-1. **Deterministic core.** Routing, scoring, reservation and assignment are plain TypeScript. The language model never picks routes or assignments.
+1. **Deterministic core.** Routing, scoring, reservation and assignment are plain TypeScript. Gemini handles multimodal intake (text, voice, photo) and explanations; deterministic agents make every life-safety routing and dispatch decision, so no route can be hallucinated.
 2. **The AI is checked.** Gemini only extracts `{site, item, people, urgent}`. The engine computes quantities, and every number in an AI explanation must match an engine number, or a template is used instead.
 3. **Offline first.** The app runs with zero live API calls from committed snapshots of routes, rainfall and AI responses. Online mode is opt-in.
 4. **Data honesty.** Every number is computed by the engine, or is real data shown with its source and date, or is labelled "Simulated" or "planning assumption".
@@ -79,7 +79,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 89 tests across 11 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
+npm test             # 95 tests across 11 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run lint
@@ -91,7 +91,7 @@ npm run build
 
 - **ESLint** (`eslint.config.js`): enforces `max-lines` (400), `max-lines-per-function` (80), `complexity` (15), `@typescript-eslint/no-explicit-any`, `no-console` (warn/error only), `eqeqeq`, and `prefer-const`, plus `react-hooks` and `jsx-a11y`.
 - **Prettier**: checked in CI with `npm run format:check`.
-- **Tests**: 89 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
+- **Tests**: 95 tests across 11 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
 - **CI**: `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` on every push and pull request.
 
 Optional keys for Online mode and re-fetching snapshots (copy `.env.example` to `.env`):
