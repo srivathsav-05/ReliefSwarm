@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { ScenarioChoiceId } from '../components/EventPickerModal';
 import type { PanelTab } from '../components/RightPanel';
 import type { LiveHazardsFeed } from '../engine/liveHazards';
@@ -49,18 +49,18 @@ async function fetchReplayPack(choice: ScenarioChoiceId): Promise<ScenarioPack |
   }
 }
 
-async function loadVijayawadaOrLive(params: {
+function loadVijayawadaOrLive(params: {
   choice: 'vijayawada-scripted' | 'live-andhra';
   snapshotRef: MutableRefObject<RouteSnapshot | null>;
   weatherRef: MutableRefObject<WeatherSnapshot | null>;
   vijayawadaSnapshotRef: MutableRefObject<RouteSnapshot | null>;
   vijayawadaWeatherRef: MutableRefObject<WeatherSnapshot | null>;
+  scenarioChoiceRef: MutableRefObject<ScenarioChoiceId>;
   loadLiveAndhraFeed: UseScenarioParams['loadLiveAndhraFeed'];
   setSnapshot: Dispatch<SetStateAction<RouteSnapshot | null>>;
   setRoutesStatus: Dispatch<SetStateAction<'loading' | 'ready' | 'error'>>;
   setOnlineMode: (v: boolean) => void;
   setLiveWeatherEnabled: (v: boolean) => void;
-  setLoadingReplay: (v: boolean) => void;
   setLiveFeed: (feed: LiveHazardsFeed | null) => void;
   setLiveStatusText: (msg: string | null) => void;
   setScenarioChoice: (c: ScenarioChoiceId) => void;
@@ -68,6 +68,7 @@ async function loadVijayawadaOrLive(params: {
   setSimState: Dispatch<SetStateAction<SimulationState>>;
   setEventPickerOpen: (v: boolean) => void;
 }) {
+  params.scenarioChoiceRef.current = params.choice;
   params.setScenarioChoice(params.choice);
   params.setActiveScenario(null);
   if (params.vijayawadaSnapshotRef.current) {
@@ -85,29 +86,36 @@ async function loadVijayawadaOrLive(params: {
     fresh.trucks = [];
     fresh.orders = [];
     fresh.weatherReadings = [];
+    fresh.weatherSourceLabel = 'Live (Open-Meteo, GloFAS, GDACS) - fetching...';
     params.setOnlineMode(true);
     params.setLiveWeatherEnabled(true);
+    params.setSimState(fresh);
+    params.setEventPickerOpen(false);
     const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
       id: p.id,
       name: p.name,
       lat: p.lat,
       lng: p.lng,
     }));
-    params.setLoadingReplay(true);
-    try {
-      const live = await params.loadLiveAndhraFeed(pts);
-      const activeRain = (live.weatherReadings ?? []).filter((r) => r.precipitationMm > 0);
-      if (activeRain.length > 0) fresh.weatherReadings = activeRain;
-      fresh.weatherSourceLabel = buildLiveSourceLabel(live);
-    } finally {
-      params.setLoadingReplay(false);
-    }
-  } else {
-    params.setOnlineMode(false);
-    params.setLiveWeatherEnabled(false);
-    params.setLiveFeed(null);
-    params.setLiveStatusText(null);
+    void params
+      .loadLiveAndhraFeed(pts)
+      .then((live) => {
+        if (params.scenarioChoiceRef.current !== 'live-andhra') return;
+        const activeRain = (live.weatherReadings ?? []).filter((r) => r.precipitationMm > 0);
+        const label = buildLiveSourceLabel(live);
+        params.setSimState((prev) => ({
+          ...prev,
+          weatherReadings: activeRain,
+          weatherSourceLabel: label,
+        }));
+      })
+      .catch(() => undefined);
+    return;
   }
+  params.setOnlineMode(false);
+  params.setLiveWeatherEnabled(false);
+  params.setLiveFeed(null);
+  params.setLiveStatusText(null);
   params.setSimState(fresh);
   params.setEventPickerOpen(false);
 }
@@ -115,6 +123,7 @@ async function loadVijayawadaOrLive(params: {
 /** Manages scenario selection (scripted Vijayawada, historical Nellore replay, or Live Andhra). */
 export function useScenario(params: UseScenarioParams) {
   const [scenarioChoice, setScenarioChoice] = useState<ScenarioChoiceId>('vijayawada-scripted');
+  const scenarioChoiceRef = useRef<ScenarioChoiceId>('vijayawada-scripted');
   const [activeScenario, setActiveScenario] = useState<ScenarioPack | null>(null);
   const [eventPickerOpen, setEventPickerOpen] = useState(false);
   const [loadingReplay, setLoadingReplay] = useState(false);
@@ -152,10 +161,10 @@ export function useScenario(params: UseScenarioParams) {
     params.setLastIntakeNotice(null);
     setSelectedGdacsId(null);
     if (choice === 'vijayawada-scripted' || choice === 'live-andhra') {
-      await loadVijayawadaOrLive({
+      loadVijayawadaOrLive({
         ...params,
         choice,
-        setLoadingReplay,
+        scenarioChoiceRef,
         setScenarioChoice,
         setActiveScenario,
         setEventPickerOpen,
@@ -168,6 +177,7 @@ export function useScenario(params: UseScenarioParams) {
     if (!pack) return;
     params.setOnlineMode(false);
     params.setLiveWeatherEnabled(false);
+    scenarioChoiceRef.current = choice;
     setScenarioChoice(choice);
     setActiveScenario(pack);
     snapshotRef.current = pack.routes;
