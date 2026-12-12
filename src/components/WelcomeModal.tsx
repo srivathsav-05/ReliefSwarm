@@ -7,7 +7,13 @@ interface WelcomeModalProps {
   onStartGuidedDemo: () => void;
 }
 
-const WELCOME_STEPS = [
+interface WelcomeStep {
+  title: string;
+  body: string;
+  note?: string;
+}
+
+const WELCOME_STEPS: readonly WelcomeStep[] = [
   {
     title: '1. 4-Agent Negotiation',
     body: 'Press Start in the top bar to watch Weather, Supply & Triage, Route Safety, and Dispatcher coordinate relief orders live on the Negotiation Feed. Every dispatch records its confidence score and agent thread.',
@@ -18,13 +24,14 @@ const WELCOME_STEPS = [
   },
   {
     title: '3. Two Disaster Scenarios + Live Monitor',
-    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS feeds). Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
+    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS feeds).',
+    note: 'Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
   },
   {
     title: '4. Voice/Photo Intake & Benchmark',
     body: 'Send requests using text, voice, or a road flood photo. Open the Benchmark tab to see how ReliefSwarm routes around flooded roads and delivers faster than normal dispatch.',
   },
-] as const;
+];
 
 function WelcomeModalFooter({
   isFirst,
@@ -118,6 +125,9 @@ export function WelcomeModal({ open, onExploreManually, onStartGuidedDemo }: Wel
           <div className="rounded bg-surface border border-outline p-3 space-y-1.5">
             <h3 className="font-title text-title-sm text-primary">{step.title}</h3>
             <p className="text-body-sm text-on-surface leading-relaxed">{step.body}</p>
+            {step.note && (
+              <p className="text-body-sm text-danger font-medium leading-relaxed">{step.note}</p>
+            )}
           </div>
           <div className="flex items-center gap-1.5" aria-hidden="true">
             {WELCOME_STEPS.map((item, idx) => (
