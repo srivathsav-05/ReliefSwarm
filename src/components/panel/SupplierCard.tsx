@@ -4,13 +4,15 @@ import { SUPPLY_ITEMS } from '../../types/domain';
 export function SupplierCard({ sup }: { sup: RegionalSupplier }) {
   return (
     <div className="rounded bg-surface border border-outline p-grid-1 space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span title={sup.name} className="font-title text-title-sm text-on-surface truncate">
+      <div className="space-y-0.5">
+        <div title={sup.name} className="font-title text-title-sm text-on-surface break-words">
           {sup.name}
-        </span>
-        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
-          Simulated
-        </span>
+        </div>
+        <div>
+          <span className="inline-block font-mono text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted">
+            Simulated
+          </span>
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-1.5">
         {SUPPLY_ITEMS.map((item) => {

@@ -220,8 +220,12 @@ async function parseGdacsResult(
     errors.push(`GDACS alerts: HTTP ${res.value.status}`);
     return null;
   }
+  const bodyText = await res.value.text();
+  if (res.value.status === 204 || bodyText.trim().length === 0) {
+    return [];
+  }
   try {
-    const gdData = (await res.value.json()) as { features?: RawGdacsFeature[] };
+    const gdData = JSON.parse(bodyText) as { features?: RawGdacsFeature[] };
     return (gdData.features ?? [])
       .map((f, idx) => mapGdacsFeature(f, idx, windowStartMs, activeCutoffMs, centerLat, centerLng))
       .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -231,7 +235,8 @@ async function parseGdacsResult(
       .slice(0, 10)
       .map((item) => item.alert);
   } catch {
-    errors.push('GDACS alerts: invalid JSON');
+    const contentType = res.value.headers.get('content-type') || 'unknown';
+    errors.push(`GDACS alerts: invalid JSON (${contentType})`);
     return null;
   }
 }

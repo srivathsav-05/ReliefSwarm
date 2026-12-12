@@ -189,4 +189,44 @@ describe('handleLiveHazardsProxy', () => {
     const blocked = await handleLiveHazardsProxy({ ip: '10.10.1.99', fetchImpl, nowMs: now });
     expect(blocked.status).toBe(429);
   });
+
+  it('treats GDACS 204 and empty 200 responses as [] without errors, and flags HTML with content-type', async () => {
+    const runWithGdacs = async (gdacsRes: Response, ip: string) => {
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.includes('flood-api.open-meteo.com')) {
+          return mockResponse(200, { daily: { river_discharge: [3.2] } });
+        }
+        if (url.includes('api.open-meteo.com')) {
+          return mockResponse(200, [{ current: { rain: 0 } }]);
+        }
+        return gdacsRes;
+      };
+      return handleLiveHazardsProxy({
+        ip,
+        body: { points: [{ id: 'p1', name: 'GGH Central', lat: 16.512, lng: 80.633 }] },
+        fetchImpl,
+      });
+    };
+
+    const res204 = await runWithGdacs(new Response(null, { status: 204 }), '10.10.2.1');
+    expect((res204.body as LiveHazardsApiResponse).gdacs).toEqual([]);
+    expect((res204.body as LiveHazardsApiResponse).errors).toEqual([]);
+
+    const resEmpty = await runWithGdacs(new Response('   ', { status: 200 }), '10.10.2.2');
+    expect((resEmpty.body as LiveHazardsApiResponse).gdacs).toEqual([]);
+    expect((resEmpty.body as LiveHazardsApiResponse).errors).toEqual([]);
+
+    const resHtml = await runWithGdacs(
+      new Response('<html><body>Rate limited</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+      '10.10.2.3'
+    );
+    expect((resHtml.body as LiveHazardsApiResponse).gdacs).toBeNull();
+    expect((resHtml.body as LiveHazardsApiResponse).errors).toEqual([
+      'GDACS alerts: invalid JSON (text/html)',
+    ]);
+  });
 });

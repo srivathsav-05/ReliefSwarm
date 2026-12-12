@@ -76,12 +76,12 @@ function DecisionBody({ currentDecision }: { currentDecision: DecisionCardModel 
           {currentDecision.alternatives.map((alt) => (
             <div
               key={`${alt.orderId}_${alt.supplierId}`}
-              className="flex items-center justify-between text-[11px] font-mono text-on-surface-muted bg-surface-panel px-2 py-1 rounded-sm border border-outline"
+              className="flex items-start justify-between gap-2 text-[11px] font-mono text-on-surface-muted bg-surface-panel px-2 py-1 rounded-sm border border-outline"
             >
-              <span title={`${alt.siteName} (${alt.siteTier})`} className="truncate pr-2">
+              <span title={`${alt.siteName} (${alt.siteTier})`} className="break-words min-w-0">
                 {alt.siteName} ({alt.siteTier})
               </span>
-              <span className="shrink-0">
+              <span className="shrink-0 text-right">
                 ETA {alt.etaMinutes}m | val {alt.siteValue.toFixed(2)} | cost {alt.cost.toFixed(1)}
               </span>
             </div>

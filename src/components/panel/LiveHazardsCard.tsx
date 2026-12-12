@@ -178,7 +178,7 @@ function LiveGdacsSection({
       </div>
       {gdacsList.length === 0 ? (
         <div className="text-on-surface-muted">
-          No active or recent Orange/Red GDACS events in the last 14 days.
+          No Orange/Red flood or cyclone alerts in the last 14 days (GDACS)
         </div>
       ) : (
         <div className="space-y-1">
