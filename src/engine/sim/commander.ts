@@ -10,6 +10,7 @@ import type {
   Truck,
 } from '../../types/domain';
 import { makePairKey } from '../routeLookup';
+import { explainSafestAction } from './commanderExplain';
 import { cloneSupplier, cloneTruck } from './state';
 
 function releaseTruckStops(
@@ -313,7 +314,7 @@ export function resolveCommanderRequest(
     'Dispatcher',
     prevState.simTimeSec,
     isTimeout
-      ? `Auto-applied after 20 s timeout (${action}) for ${req.truckName}.`
+      ? `Auto-applied after 20 s timeout (${action}) for ${req.truckName}: ${explainSafestAction(req)}.`
       : `Human Commander selected ${action.toUpperCase()} for ${req.truckName}.`
   );
 

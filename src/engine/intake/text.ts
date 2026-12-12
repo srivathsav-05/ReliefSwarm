@@ -116,7 +116,10 @@ export function parseOrderWithClarification(
   }
   const item = detectItem(lower);
   const urgent = /\b(urgent|critical|emergency|sos|immediate|flooded|trapped)\b/.test(lower);
-  const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
+  // The noun is required: a bare number ("50 food packets") is a container count, not people.
+  const peopleMatch = lower.match(
+    /\b(\d+)\s*(?:people|persons|residents|patients|families|kids)\b/
+  );
   const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
   const resolved = resolveContainerDemand({
     containerSpec: extractContainerSpec(text),

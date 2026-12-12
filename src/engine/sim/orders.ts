@@ -15,6 +15,11 @@ import { formatOrderLabel } from '../../ui/labels';
 import { findBlockingFloodNameForSite } from './routing';
 import { cloneSite } from './state';
 
+/** Explains where an intake quantity came from: the container conversion when one was given, otherwise the people count. */
+function describeDemandBasis(parsed: GeminiParsedOrder): string {
+  return parsed.unitNote ?? `${parsed.peopleCount} people`;
+}
+
 /** Adds an ad-hoc relief order from parsed text, voice, or field report input. */
 export function addAdHocOrder(
   prevState: SimulationState,
@@ -51,7 +56,7 @@ export function addAdHocOrder(
     'triage',
     'Supply & Triage',
     createdAt,
-    `Intake (${parsed.source}): ${site.name} (${site.tier}) requests ${parsed.quantity} ${parsed.item} (${parsed.peopleCount} people${parsed.urgent ? ', urgent' : ''}).`
+    `Intake (${parsed.source}): ${site.name} (${site.tier}) requests ${parsed.quantity} ${parsed.item} (${describeDemandBasis(parsed)}${parsed.urgent ? ', urgent' : ''}).`
   );
 
   return {

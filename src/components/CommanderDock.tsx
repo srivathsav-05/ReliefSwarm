@@ -1,4 +1,5 @@
 import { Check, Clock, GitBranch, ShieldAlert, XCircle } from 'lucide-react';
+import { explainSafestAction } from '../engine/sim/commanderExplain';
 import type { CommanderRequest, CommanderResolution } from '../types/domain';
 
 interface CommanderDockProps {
@@ -68,9 +69,10 @@ function CommanderDockHeader({
         <h2
           id="commander-dock-title"
           title={`Human Commander: ${truckName}`}
-          className="font-title text-title-sm text-on-surface truncate"
+          className="font-title text-title-sm text-on-surface flex min-w-0 gap-1"
         >
-          Human Commander: {shortTruckName}
+          <span className="truncate">Human Commander:</span>
+          <span className="shrink-0 whitespace-nowrap">{shortTruckName}</span>
         </h2>
         {isSimulated && (
           <span
@@ -161,8 +163,8 @@ export function CommanderDock({ queue, onResolve }: CommanderDockProps) {
       <p className="text-[11px] text-on-surface-muted">{active.advisoryText}</p>
       <CommanderActions active={active} onResolve={onResolve} />
       <div className="text-[10px] font-mono text-on-surface-muted">
-        Auto-applies safest option ({active.safestAction}) on 20 s timeout. Other trucks continue
-        moving.
+        Auto-applies safest option ({active.safestAction}: {explainSafestAction(active)}) on 20 s
+        timeout. Other trucks continue moving.
       </div>
     </div>
   );

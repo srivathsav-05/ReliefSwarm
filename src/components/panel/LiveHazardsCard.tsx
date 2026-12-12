@@ -46,10 +46,12 @@ function LiveRainSection({ feed }: { feed: LiveHazardsFeed }) {
           {feed.errors.find((e) => e.toLowerCase().includes('rain')) ?? 'feed unreachable'})
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono">
+        <div className="grid grid-cols-1 gap-y-0.5 font-mono">
           {feed.weatherReadings.map((pt) => (
-            <div key={pt.pointId} className="flex justify-between gap-1">
-              <span className="text-on-surface-muted truncate">{pt.pointName}</span>
+            <div key={pt.pointId} className="flex justify-between gap-2 min-w-0">
+              <span title={pt.pointName} className="text-on-surface-muted truncate">
+                {pt.pointName}
+              </span>
               <span className="text-on-surface shrink-0">{pt.precipitationMm.toFixed(1)} mm/h</span>
             </div>
           ))}

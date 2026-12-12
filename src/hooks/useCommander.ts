@@ -64,6 +64,20 @@ async function computeOnlineFloodOverrides(
   return overrides;
 }
 
+/** GPS dropout notice that is shown only while that truck's dropout is active in the current
+ * simulation, so it clears itself on scenario/mode switch, reset, Auto-Play restart and expiry. */
+function useGpsNotice(simState: SimulationState) {
+  const [notice, setGpsNotice] = useState<{ truckId: string; text: string } | null>(null);
+  const gpsNotice =
+    notice &&
+    simState.trucks.some(
+      (t) => t.id === notice.truckId && t.gpsDropoutUntilSimSec > simState.simTimeSec
+    )
+      ? notice.text
+      : null;
+  return { gpsNotice, setGpsNotice };
+}
+
 /** Manages flood injection/clearing, GPS dropout chaos testing, and Human Commander resolution. */
 export function useCommander({
   simState,
@@ -75,7 +89,7 @@ export function useCommander({
   snapshotRef,
   geminiCacheRef,
 }: UseCommanderParams) {
-  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
+  const { gpsNotice, setGpsNotice } = useGpsNotice(simState);
   const triggerFloodWithOptionalOnlineRouting = async (flood: ActiveFlood) => {
     const overrides =
       onlineMode && !rateLimited
@@ -120,11 +134,12 @@ export function useCommander({
   const handleGpsDropout = () => {
     const target = simState.trucks.find((t) => t.status === 'idle') ?? simState.trucks[0] ?? null;
     if (target) {
-      setGpsNotice(
-        `GPS dropout injected on ${target.name} (10 sim min): telemetry paused, dispatches will escalate.`
-      );
+      setGpsNotice({
+        truckId: target.id,
+        text: `GPS dropout injected on ${target.name} (10 sim min): telemetry paused, dispatches will escalate.`,
+      });
     }
-    setSimState((prev) => triggerGpsDropout(prev));
+    setSimState((prev) => triggerGpsDropout(prev, target?.id));
   };
   const clearGpsNotice = () => setGpsNotice(null);
   const handleCommanderResolve = (requestId: string, action: CommanderResolution) => {
