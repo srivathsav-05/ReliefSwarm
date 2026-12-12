@@ -1,5 +1,6 @@
 import { Camera, Mic, Send, Square } from 'lucide-react';
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { readBlobAsBase64, startMicrophoneRecording } from './voiceCapture';
 
 interface ReportNeedFormProps {
   onlineMode: boolean;
@@ -8,21 +9,10 @@ interface ReportNeedFormProps {
   onSubmitNeed: (text: string) => Promise<boolean | void>;
   onSubmitVoiceAudio?: (
     base64Data: string,
-    mimeType: string
+    mimeType: string,
+    fallbackTranscript?: string
   ) => Promise<{ ok: boolean; transcript?: string } | void>;
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
-}
-
-function readBlobAsBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = typeof reader.result === 'string' ? reader.result : '';
-      resolve(res.includes(',') ? res.split(',')[1] : '');
-    };
-    reader.onerror = () => reject(new Error('Could not read audio'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 function VoiceRecordButton({
@@ -60,54 +50,12 @@ function VoiceRecordButton({
   );
 }
 
-async function startMicrophoneRecording(params: {
-  mediaRecorderRef: React.MutableRefObject<MediaRecorder | null>;
-  audioChunksRef: React.MutableRefObject<Blob[]>;
-  recordingStartedAtRef: React.MutableRefObject<number>;
-  onShort: () => void;
-  onAudioReady: (b64: string, mime: string) => void;
-  onReadError: () => void;
-}): Promise<boolean> {
-  const {
-    mediaRecorderRef,
-    audioChunksRef,
-    recordingStartedAtRef,
-    onShort,
-    onAudioReady,
-    onReadError,
-  } = params;
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const recorder = new MediaRecorder(stream);
-  audioChunksRef.current = [];
-  recordingStartedAtRef.current = Date.now();
-  recorder.ondataavailable = (ev) => {
-    if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-  };
-  recorder.onstop = () => {
-    stream.getTracks().forEach((t) => t.stop());
-    const elapsedMs = Date.now() - recordingStartedAtRef.current;
-    const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-    if (elapsedMs < 1000 || blob.size === 0) {
-      onShort();
-      return;
-    }
-    void readBlobAsBase64(blob)
-      .then((b64) => {
-        if (!b64) onShort();
-        else onAudioReady(b64, recorder.mimeType || 'audio/webm');
-      })
-      .catch(onReadError);
-  };
-  mediaRecorderRef.current = recorder;
-  recorder.start();
-  return true;
-}
-
 function useVoiceAndPhotoHandlers(params: {
   onlineMode: boolean;
   onSubmitVoiceAudio?: (
     audioBase64: string,
-    mimeType: string
+    mimeType: string,
+    fallbackTranscript?: string
   ) => Promise<{ ok: boolean; transcript?: string } | void>;
   onSubmitFloodPhoto?: (imageBase64: string, mimeType: string, fileName: string) => Promise<void>;
   setNeedText: (v: string) => void;
@@ -147,9 +95,9 @@ function useVoiceAndPhotoHandlers(params: {
           setTranscribing(false);
           params.setLocalNotice('Could not read recorded audio');
         },
-        onAudioReady: (b64, mime) => {
+        onAudioReady: (b64, mime, fallbackTranscript) => {
           setTranscribing(true);
-          void Promise.resolve(params.onSubmitVoiceAudio?.(b64, mime))
+          void Promise.resolve(params.onSubmitVoiceAudio?.(b64, mime, fallbackTranscript))
             .then((outcome) => {
               if (outcome && !outcome.ok && outcome.transcript)
                 params.setNeedText(outcome.transcript);

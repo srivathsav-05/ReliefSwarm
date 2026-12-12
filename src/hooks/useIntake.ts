@@ -37,6 +37,34 @@ function formatPhotoNotice(analysis: PhotoHazardResult): string {
 }
 
 /** Manages text, voice, and photo field intake without fabricating results on failure. */
+async function submitNeedTextOrder(params: {
+  text: string;
+  simState: SimulationState;
+  canUseOnline: boolean;
+  geminiCacheRef: MutableRefObject<GeminiCacheSnapshot | null>;
+  setRateLimited: (v: boolean) => void;
+  setSimState: Dispatch<SetStateAction<SimulationState>>;
+  setLastIntakeNotice: (msg: string | null) => void;
+}): Promise<boolean> {
+  const result = await parseReliefNeedInput({
+    text: params.text,
+    sites: params.simState.sites,
+    onlineMode: params.canUseOnline,
+    geminiCache: params.geminiCacheRef.current,
+    onRateLimit: () => params.setRateLimited(true),
+  });
+  if (!result.ok) {
+    params.setLastIntakeNotice(result.message);
+    return false;
+  }
+  params.setSimState((prev) => addAdHocOrder(prev, result.order));
+  params.setLastIntakeNotice(
+    `Added order (${result.order.source}): ${result.order.siteName}, ${result.order.quantity} ${result.order.item} (${result.order.peopleCount} people${result.order.urgent ? ', urgent' : ''})`
+  );
+  return true;
+}
+
+/** Manages text, voice, and flood-photo intake requests. */
 export function useIntake({
   simState,
   setSimState,
@@ -50,28 +78,21 @@ export function useIntake({
   const [lastIntakeNotice, setLastIntakeNotice] = useState<string | null>(null);
   const canUseOnline = onlineMode && !rateLimited;
 
-  const handleSubmitNeed = async (text: string): Promise<boolean> => {
-    const result = await parseReliefNeedInput({
+  const handleSubmitNeed = (text: string) =>
+    submitNeedTextOrder({
       text,
-      sites: simState.sites,
-      onlineMode: canUseOnline,
-      geminiCache: geminiCacheRef.current,
-      onRateLimit: () => setRateLimited(true),
+      simState,
+      canUseOnline,
+      geminiCacheRef,
+      setRateLimited,
+      setSimState,
+      setLastIntakeNotice,
     });
-    if (!result.ok) {
-      setLastIntakeNotice(result.message);
-      return false;
-    }
-    setSimState((prev) => addAdHocOrder(prev, result.order));
-    setLastIntakeNotice(
-      `Added order (${result.order.source}): ${result.order.siteName}, ${result.order.quantity} ${result.order.item} (${result.order.peopleCount} people${result.order.urgent ? ', urgent' : ''})`
-    );
-    return true;
-  };
 
   const handleSubmitVoiceAudio = async (
     base64Data: string,
-    mimeType: string
+    mimeType: string,
+    fallbackTranscript?: string
   ): Promise<{ ok: boolean; transcript?: string }> => {
     const result = await parseVoiceOrderInput({
       base64Data,
@@ -79,6 +100,7 @@ export function useIntake({
       sites: simState.sites,
       onlineMode: canUseOnline,
       onRateLimit: () => setRateLimited(true),
+      fallbackTranscript,
     });
     if (!result.ok) {
       setLastIntakeNotice(result.message);

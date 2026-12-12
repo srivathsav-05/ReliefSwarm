@@ -140,19 +140,23 @@ async function callGeminiModel(
   doFetch: typeof fetch,
   model: string,
   key: string,
-  parts: Array<Record<string, unknown>>
+  parts: Array<Record<string, unknown>>,
+  opts: { timeoutMs: number; jsonMode: boolean }
 ): Promise<ProxyResponse | null> {
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.2,
+    maxOutputTokens: 512,
+    thinkingConfig: { thinkingBudget: 0 },
+  };
+  if (opts.jsonMode) generationConfig.responseMimeType = 'application/json';
   try {
     const res = await doFetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 256 },
-        }),
-        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ contents: [{ parts }], generationConfig }),
+        signal: AbortSignal.timeout(opts.timeoutMs),
       }
     );
     if (res.status === 429) return { status: 429, body: RATE_LIMITED_BODY };
@@ -168,6 +172,8 @@ async function callGeminiModel(
     return null;
   }
 }
+
+const JSON_GEMINI_TASKS = new Set<GeminiTask>(['parse_order', 'photo_hazard', 'voice_intake']);
 
 export async function handleGeminiProxy(params: {
   ip: string;
@@ -201,8 +207,10 @@ export async function handleGeminiProxy(params: {
     parts.push({ inlineData: { mimeType: input.media.mimeType, data: input.media.data } });
   }
 
-  for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
-    const out = await callGeminiModel(doFetch, model, key, parts);
+  const jsonMode = JSON_GEMINI_TASKS.has(input.task);
+  const timeoutMs = input.media ? 55_000 : 12_000;
+  for (const model of ['gemini-2.5-flash']) {
+    const out = await callGeminiModel(doFetch, model, key, parts, { timeoutMs, jsonMode });
     if (out) return out;
   }
   return { status: 502, body: { error: 'AI service request failed' } };

@@ -1,6 +1,6 @@
 import { computeDemandQuantity } from '../../config/demand';
 import type { GeminiParsedOrder, ReliefSite, SupplyItem } from '../../types/domain';
-import { matchKnownSite } from './text';
+import { matchKnownSite, parseReliefNeedInput } from './text';
 
 export type VoiceOrderResult =
   | { ok: true; transcript: string; parsed: GeminiParsedOrder }
@@ -58,6 +58,31 @@ function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): V
   };
 }
 
+async function tryFallbackTranscript(params: {
+  transcript: string;
+  sites: ReliefSite[];
+  onlineMode: boolean;
+  onRateLimit: () => void;
+}): Promise<VoiceOrderResult | null> {
+  const clean = params.transcript.trim();
+  if (!clean) return null;
+  const parsed = await parseReliefNeedInput({
+    text: clean,
+    sites: params.sites,
+    onlineMode: params.onlineMode,
+    onRateLimit: params.onRateLimit,
+    geminiCache: null,
+  });
+  if (parsed.ok) {
+    return {
+      ok: true,
+      transcript: clean,
+      parsed: { ...parsed.order, note: `Voice (${clean})` },
+    };
+  }
+  return { ok: false, transcript: clean, message: parsed.message };
+}
+
 /** Transcribes and parses a multilingual voice relief request via Gemini; never fabricates an order on failure. */
 export async function parseVoiceOrderInput(params: {
   base64Data: string;
@@ -65,8 +90,9 @@ export async function parseVoiceOrderInput(params: {
   sites: ReliefSite[];
   onlineMode: boolean;
   onRateLimit: () => void;
+  fallbackTranscript?: string;
 }): Promise<VoiceOrderResult> {
-  const { base64Data, mimeType, sites, onlineMode, onRateLimit } = params;
+  const { base64Data, mimeType, sites, onlineMode, onRateLimit, fallbackTranscript = '' } = params;
   if (!onlineMode) return { ok: false, message: 'Voice needs Online mode' };
   if (base64Data.length === 0) return { ok: false, message: 'Recording empty; no order added' };
 
@@ -86,18 +112,38 @@ export async function parseVoiceOrderInput(params: {
       return { ok: false, message: 'Online limit reached; type your request instead' };
     }
     if (!res.ok) {
-      return { ok: false, message: 'Voice transcription failed; type your request instead' };
+      const fb = await tryFallbackTranscript({
+        transcript: fallbackTranscript,
+        sites,
+        onlineMode,
+        onRateLimit,
+      });
+      return fb ?? { ok: false, message: 'Voice transcription failed; type your request instead' };
     }
     const data = (await res.json()) as { text?: string };
     const jsonMatch = (data.text ?? '').match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      return {
-        ok: false,
-        message: 'Could not understand voice recording; type your request instead',
-      };
+      const fb = await tryFallbackTranscript({
+        transcript: fallbackTranscript,
+        sites,
+        onlineMode,
+        onRateLimit,
+      });
+      return (
+        fb ?? {
+          ok: false,
+          message: 'Could not understand voice recording; type your request instead',
+        }
+      );
     }
     return validateVoiceJson(JSON.parse(jsonMatch[0]) as Record<string, unknown>, sites);
   } catch {
-    return { ok: false, message: 'Voice transcription failed; type your request instead' };
+    const fb = await tryFallbackTranscript({
+      transcript: fallbackTranscript,
+      sites,
+      onlineMode,
+      onRateLimit,
+    });
+    return fb ?? { ok: false, message: 'Voice transcription failed; type your request instead' };
   }
 }

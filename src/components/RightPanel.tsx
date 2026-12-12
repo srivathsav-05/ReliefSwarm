@@ -36,7 +36,8 @@ interface RightPanelProps {
   dischargeTimeline?: DischargePoint[];
   onSubmitVoiceAudio?: (
     base64Data: string,
-    mimeType: string
+    mimeType: string,
+    fallbackTranscript?: string
   ) => Promise<{ ok: boolean; transcript?: string } | void>;
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
   liveStatusText?: string | null;
