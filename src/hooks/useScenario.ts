@@ -49,6 +49,15 @@ async function fetchReplayPack(choice: ScenarioChoiceId): Promise<ScenarioPack |
   }
 }
 
+const AP_LIVE_SAMPLE_POINTS = [
+  { id: 'ap_vizag', name: 'Visakhapatnam / North Coast', lat: 17.6868, lng: 83.2185 },
+  { id: 'ap_vijayawada', name: 'Vijayawada / Central', lat: 16.5062, lng: 80.648 },
+  { id: 'ap_nellore', name: 'Nellore / South Coast', lat: 14.4426, lng: 79.9865 },
+  { id: 'ap_tirupati', name: 'Tirupati / Southeast', lat: 13.6288, lng: 79.4192 },
+  { id: 'ap_kadapa', name: 'Kadapa / Southwest', lat: 14.4673, lng: 78.8242 },
+  { id: 'ap_kurnool', name: 'Kurnool / Northwest', lat: 15.8281, lng: 78.0373 },
+];
+
 function loadVijayawadaOrLive(params: {
   choice: 'vijayawada-scripted' | 'live-andhra';
   snapshotRef: MutableRefObject<RouteSnapshot | null>;
@@ -91,14 +100,8 @@ function loadVijayawadaOrLive(params: {
     params.setLiveWeatherEnabled(true);
     params.setSimState(fresh);
     params.setEventPickerOpen(false);
-    const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      lat: p.lat,
-      lng: p.lng,
-    }));
     void params
-      .loadLiveAndhraFeed(pts)
+      .loadLiveAndhraFeed(AP_LIVE_SAMPLE_POINTS)
       .then((live) => {
         if (params.scenarioChoiceRef.current !== 'live-andhra') return;
         const activeRain = (live.weatherReadings ?? []).filter((r) => r.precipitationMm > 0);
@@ -131,16 +134,11 @@ export function useScenario(params: UseScenarioParams) {
 
   const handleRefreshLive = async () => {
     setSelectedGdacsId(null);
-    const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      lat: p.lat,
-      lng: p.lng,
-    }));
-    const live = await params.loadLiveAndhraFeed(pts);
+    const live = await params.loadLiveAndhraFeed(AP_LIVE_SAMPLE_POINTS);
+    const activeRain = (live.weatherReadings ?? []).filter((r) => r.precipitationMm > 0);
     params.setSimState((prev) => ({
       ...prev,
-      weatherReadings: live.weatherReadings ?? prev.weatherReadings,
+      weatherReadings: activeRain,
       weatherSourceLabel: buildLiveSourceLabel(live),
     }));
   };

@@ -40,12 +40,12 @@ export interface LiveHazardsApiResponse {
 }
 
 const DEFAULT_SAMPLE_POINTS: LiveSamplePointInput[] = [
-  { id: 'wx_singhnagar', name: 'Ajit Singh Nagar', lat: 16.535, lng: 80.642 },
-  { id: 'wx_budameru', name: 'Budameru-Gunadala', lat: 16.528, lng: 80.665 },
-  { id: 'wx_ggh', name: 'GGH Central', lat: 16.512, lng: 80.633 },
-  { id: 'wx_bhavanipuram', name: 'Bhavanipuram', lat: 16.523, lng: 80.594 },
-  { id: 'wx_benz', name: 'Benz Circle', lat: 16.497, lng: 80.654 },
-  { id: 'wx_jakkapudi', name: 'Jakkapudi North', lat: 16.565, lng: 80.618 },
+  { id: 'ap_vizag', name: 'Visakhapatnam / North Coast', lat: 17.6868, lng: 83.2185 },
+  { id: 'ap_vijayawada', name: 'Vijayawada / Central', lat: 16.5062, lng: 80.648 },
+  { id: 'ap_nellore', name: 'Nellore / South Coast', lat: 14.4426, lng: 79.9865 },
+  { id: 'ap_tirupati', name: 'Tirupati / Southeast', lat: 13.6288, lng: 79.4192 },
+  { id: 'ap_kadapa', name: 'Kadapa / Southwest', lat: 14.4673, lng: 78.8242 },
+  { id: 'ap_kurnool', name: 'Kurnool / Northwest', lat: 15.8281, lng: 78.0373 },
 ];
 
 const FEED_TIMEOUT_MS = 7000;
