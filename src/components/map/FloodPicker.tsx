@@ -223,13 +223,19 @@ export function FloodPicker(props: FloodPickerProps) {
           activePreviewShapeId={activePreviewShapeId}
           activeFloodCount={activeFloodCount}
           onSelectShape={onSelectShape}
-          onInjectSavedFlood={onInjectSavedFlood}
+          onInjectSavedFlood={(id) => {
+            onInjectSavedFlood(id);
+            onClose();
+          }}
           onClearFloods={onClearFloods}
         />
       ) : (
         <DrawnPolygonPicker
           drawnVerticesCount={drawnVertices.length}
-          onApplyDrawn={onApplyDrawn}
+          onApplyDrawn={() => {
+            onApplyDrawn();
+            onClose();
+          }}
           onResetDrawn={onResetDrawn}
         />
       )}

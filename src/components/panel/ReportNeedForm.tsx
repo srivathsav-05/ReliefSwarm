@@ -265,7 +265,7 @@ export function ReportNeedForm({
   return (
     <section className="rounded bg-surface border border-outline p-grid-2 space-y-1.5">
       <ReportNeedHeader onlineMode={onlineMode} />
-      <form onSubmit={handleNeedSubmit} className="flex gap-1.5">
+      <form onSubmit={handleNeedSubmit} className="flex flex-wrap gap-1.5">
         <input
           id="report-need-input"
           type="text"
@@ -275,7 +275,7 @@ export function ReportNeedForm({
           autoComplete="off"
           aria-describedby="report-need-help"
           placeholder="Singh Nagar shelter, 300 people, urgent water"
-          className="flex-1 min-w-0 h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary"
+          className="flex-1 min-w-[220px] h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary"
         />
         {onSubmitFloodPhoto && (
           <input

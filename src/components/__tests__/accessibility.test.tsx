@@ -10,6 +10,7 @@ import { CommanderDock } from '../CommanderDock';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { FooterBar } from '../FooterBar';
 import { LiveHazardsCard } from '../panel/LiveHazardsCard';
+import { OrderRow } from '../panel/OrderRow';
 import { RightPanel, nextTabForKey, type PanelTab } from '../RightPanel';
 import { TopBar } from '../TopBar';
 
@@ -324,5 +325,31 @@ describe('LiveHazardsCard accessibility', () => {
     );
     expect(container.textContent).toContain('No active flood or cyclone alerts');
     expect(container.textContent).toContain('2026-11-30 to 2026-12-03');
+  });
+
+  it('renders Nellore truck IDs (ntrk_1) as Truck 1 without a leading n', () => {
+    const { container } = render(
+      <OrderRow
+        order={{
+          id: 'ord_n1',
+          siteId: 'mnd_indukurpet',
+          siteName: 'Indukurpet Mandal',
+          siteTier: 'Shelter',
+          item: 'Water',
+          quantity: 40,
+          reservedQuantity: 40,
+          fulfilledQuantity: 0,
+          status: 'reserved',
+          createdAtSimSec: 0,
+          reservedAtSimSec: 10,
+          pickedUpAtSimSec: null,
+          deliveredAtSimSec: null,
+          assignedTruckId: 'ntrk_1',
+          assignedSupplierId: 'nsup_nh16_west',
+        }}
+      />
+    );
+    expect(container.textContent).toContain('Truck 1');
+    expect(container.textContent).not.toContain('nTruck');
   });
 });

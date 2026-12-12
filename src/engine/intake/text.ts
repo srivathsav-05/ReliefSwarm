@@ -25,6 +25,32 @@ const SITE_KEYWORDS: Array<{ siteId: string; keywords: string[] }> = [
   { siteId: 'site_patamata', keywords: ['patamata'] },
 ];
 
+const GENERIC_SITE_TOKENS = new Set([
+  'mandal',
+  'hospital',
+  'shelter',
+  'camp',
+  'village',
+  'depot',
+  'relief',
+  'school',
+  'ward',
+  'medical',
+  'district',
+  'government',
+  'general',
+  'flood',
+  'center',
+  'hub',
+  'colony',
+  'settlement',
+  'embankment',
+  'east',
+  'west',
+  'south',
+  'north',
+]);
+
 /** Matches free-text site names or keywords against known relief sites. */
 export function matchKnownSite(rawText: string, sites: ReliefSite[]): ReliefSite | null {
   const lower = rawText.trim().toLowerCase();
@@ -39,6 +65,15 @@ export function matchKnownSite(rawText: string, sites: ReliefSite[]): ReliefSite
     if (entry.keywords.some((kw) => lower.includes(kw))) {
       const found = sites.find((s) => s.id === entry.siteId);
       if (found) return found;
+    }
+  }
+  for (const s of sites) {
+    const tokens = s.name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((tok) => tok.length >= 4 && !GENERIC_SITE_TOKENS.has(tok));
+    if (tokens.some((tok) => lower.includes(tok))) {
+      return s;
     }
   }
   return null;
@@ -147,10 +182,15 @@ function buildFallbackOrder(
     lookupCachedOrder(normalizeKey(text), sites, geminiCache) ??
     parseOrderDeterministic(text, sites, 'parser');
   if (!order) {
+    const examples = sites
+      .slice(0, 3)
+      .map((s) => s.name)
+      .join(', ');
     return {
       ok: false,
-      message:
-        'Could not match a known relief site. Include a site name (e.g. Singh Nagar, GGH, Nunna).',
+      message: examples
+        ? `Could not match a known relief site. Include a site name (e.g. ${examples}).`
+        : 'Could not match a known relief site.',
     };
   }
   return { ok: true, order };

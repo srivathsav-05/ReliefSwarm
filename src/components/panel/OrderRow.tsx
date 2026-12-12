@@ -32,7 +32,9 @@ export function OrderRow({ order }: { order: ReliefOrder }) {
           {order.reservedQuantity > 0 ? ` (${order.reservedQuantity} in flight)` : ''}
         </span>
         <span className="font-mono text-mono-sm text-on-surface">
-          {order.assignedTruckId ? order.assignedTruckId.replace('trk_', 'Truck ') : 'Unassigned'}
+          {order.assignedTruckId
+            ? order.assignedTruckId.replace(/^n?trk_/, 'Truck ')
+            : 'Unassigned'}
         </span>
       </div>
       {order.status === 'blocked' && order.blockedReason && (

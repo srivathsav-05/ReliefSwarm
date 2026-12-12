@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { BenchmarkReport } from '../engine/benchmark';
 import type { LiveGdacsAlert, LiveHazardsFeed } from '../engine/liveHazards';
 import type { DischargePoint, ScenarioDataSource, SimulationState } from '../types/domain';
@@ -49,6 +49,15 @@ interface RightPanelProps {
   onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
 }
 
+function useResetScrollOnTabChange(
+  ref: React.RefObject<HTMLDivElement | null>,
+  activeTab: PanelTab
+) {
+  useEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
+  }, [ref, activeTab]);
+}
+
 function RightPanelBody(props: RightPanelProps) {
   const {
     state,
@@ -72,8 +81,11 @@ function RightPanelBody(props: RightPanelProps) {
     selectedGdacsId = null,
     onSelectGdacsEvent,
   } = props;
+  const tabPanelRef = useRef<HTMLDivElement | null>(null);
+  useResetScrollOnTabChange(tabPanelRef, activeTab);
   return (
     <div
+      ref={tabPanelRef}
       id="panel-tabpanel"
       role="tabpanel"
       aria-labelledby={`panel-tab-${activeTab}`}

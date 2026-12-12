@@ -62,9 +62,9 @@ function TopBarBrand({
           type="button"
           onClick={onOpenEventPicker}
           aria-label="Choose scenario event"
-          className="hidden xl:inline-flex items-center gap-1 font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline hover:border-primary text-on-surface-muted hover:text-on-surface transition-colors"
+          className="inline-flex max-w-[165px] shrink-0 items-center gap-1 font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline hover:border-primary text-on-surface-muted hover:text-on-surface transition-colors"
         >
-          <span>{scenarioLabel}</span>
+          <span className="truncate">{scenarioLabel}</span>
         </button>
       ) : (
         <span className="hidden 2xl:inline-flex font-mono text-mono-sm px-grid-1 py-0.5 rounded-sm bg-surface border border-outline text-on-surface-muted">
@@ -370,7 +370,7 @@ export function TopBar(props: TopBarProps) {
   return (
     <header
       aria-label="Simulation controls"
-      className="h-topbar-h shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex items-center justify-between gap-grid-1"
+      className="min-h-topbar-h py-1 shrink-0 bg-surface-panel border-b border-outline px-grid-2 flex flex-wrap items-center justify-between gap-grid-1"
     >
       <TopBarBrand scenarioLabel={scenarioLabel} onOpenEventPicker={props.onOpenEventPicker} />
       <div className="flex items-center gap-grid-1 flex-wrap justify-end">

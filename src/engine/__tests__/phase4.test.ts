@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import nellorePackData from '../../../public/cache/scenarios/nellore-2023-michaung.json';
+import { parseOrderDeterministic } from '../intake/text';
 import { computeExposedPopulationEstimate } from '../../config/demand';
 import type { ScenarioPack, SimulationState } from '../../types/domain';
 import { runHeadlessBenchmark } from '../benchmark';
@@ -69,5 +70,15 @@ describe('Phase 4 Real Data Layer & Nellore Replay', () => {
     expect(report.summaries).toHaveLength(3);
     const swarm = report.summaries.find((s) => s.policy === 'relief_swarm')!;
     expect(swarm.priorityWeightedDeliveredPct.mean).toBeGreaterThan(0);
+  });
+
+  it('matches Nellore site names like Indukurpet in deterministic order intake', () => {
+    const parsed = parseOrderDeterministic(
+      '100 water bottles needed in indukurpet',
+      scenario.sites
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed?.siteName).toContain('Indukurpet');
+    expect(parsed?.item).toBe('Water');
   });
 });
