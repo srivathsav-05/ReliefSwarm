@@ -1,4 +1,4 @@
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import { useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import { SAVED_FLOOD_SHAPES } from '../data/floodShapes';
 import { resolveOnlineFloodReroute } from '../engine/floodReroute';
 import {
@@ -75,6 +75,7 @@ export function useCommander({
   snapshotRef,
   geminiCacheRef,
 }: UseCommanderParams) {
+  const [gpsNotice, setGpsNotice] = useState<string | null>(null);
   const triggerFloodWithOptionalOnlineRouting = async (flood: ActiveFlood) => {
     const overrides =
       onlineMode && !rateLimited
@@ -116,12 +117,23 @@ export function useCommander({
   };
 
   const handleClearFloods = () => setSimState((prev) => clearActiveFloods(prev));
-  const handleGpsDropout = () => setSimState((prev) => triggerGpsDropout(prev));
+  const handleGpsDropout = () => {
+    const target = simState.trucks.find((t) => t.status === 'idle') ?? simState.trucks[0] ?? null;
+    if (target) {
+      setGpsNotice(
+        `GPS dropout injected on ${target.name} (10 sim min): telemetry paused, dispatches will escalate.`
+      );
+    }
+    setSimState((prev) => triggerGpsDropout(prev));
+  };
+  const clearGpsNotice = () => setGpsNotice(null);
   const handleCommanderResolve = (requestId: string, action: CommanderResolution) => {
     setSimState((prev) => resolveCommanderRequest(prev, requestId, action, false));
   };
 
   return {
+    gpsNotice,
+    clearGpsNotice,
     triggerFloodWithOptionalOnlineRouting,
     handleInjectSavedFlood,
     handleInjectDrawnFlood,

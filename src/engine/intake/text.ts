@@ -5,6 +5,7 @@ import type {
   ReliefSite,
   SupplyItem,
 } from '../../types/domain';
+import { extractContainerSpec, resolveContainerDemand } from './units';
 
 function normalizeKey(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -107,7 +108,13 @@ export function parseOrderDeterministic(
 
   const peopleMatch = lower.match(/(\d+)\s*(people|persons|residents|patients|families|kids)?/);
   const peopleCount = peopleMatch ? Math.max(1, parseInt(peopleMatch[1], 10)) : 100;
-  const quantity = computeDemandQuantity(item, peopleCount, urgent);
+  const containerSpec = extractContainerSpec(text);
+  const { quantity, unitNote } = resolveContainerDemand({
+    containerSpec,
+    item,
+    peopleCount,
+    urgent,
+  });
 
   return {
     siteId: matchedSite.id,
@@ -116,7 +123,8 @@ export function parseOrderDeterministic(
     peopleCount,
     quantity,
     urgent,
-    note: text.trim(),
+    note: unitNote ? `${text.trim()} | ${unitNote}` : text.trim(),
+    unitNote: unitNote ?? undefined,
     source,
   };
 }
@@ -227,6 +235,12 @@ export async function parseReliefNeedInput(params: {
       if (match) {
         const validated = validateGeminiIntakePayload(JSON.parse(match[0]) as unknown, sites);
         if (validated) {
+          const { quantity, unitNote } = resolveContainerDemand({
+            containerSpec: extractContainerSpec(text),
+            item: validated.item,
+            peopleCount: validated.people,
+            urgent: validated.urgent,
+          });
           return {
             ok: true,
             order: {
@@ -234,9 +248,10 @@ export async function parseReliefNeedInput(params: {
               siteName: validated.site.name,
               item: validated.item,
               peopleCount: validated.people,
-              quantity: computeDemandQuantity(validated.item, validated.people, validated.urgent),
+              quantity,
               urgent: validated.urgent,
-              note: text.trim(),
+              note: unitNote ? `${text.trim()} | ${unitNote}` : text.trim(),
+              unitNote: unitNote ?? undefined,
               source: 'gemini',
             },
           };

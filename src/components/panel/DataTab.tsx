@@ -5,9 +5,28 @@ interface DataTabProps {
   weatherSourceLabel: string;
   dataSources?: ScenarioDataSource[];
   dischargeTimeline?: DischargePoint[];
+  isLiveMode?: boolean;
 }
 
-function buildDefaultSources(weatherSourceLabel: string): ScenarioDataSource[] {
+function buildDefaultSources(
+  weatherSourceLabel: string,
+  isLiveMode: boolean
+): ScenarioDataSource[] {
+  const weatherSource: ScenarioDataSource = isLiveMode
+    ? {
+        dataset: 'Live Hazards & Weather Feed',
+        source: 'Open-Meteo, GloFAS, GDACS',
+        year: String(new Date().getUTCFullYear()),
+        tag: 'live',
+        detail: weatherSourceLabel,
+      }
+    : {
+        dataset: 'Historical Rainfall Replay',
+        source: 'Open-Meteo Historical Weather Archive',
+        year: '2024',
+        tag: 'real',
+        detail: weatherSourceLabel,
+      };
   return [
     {
       dataset: 'Vijayawada Sites, Fleet & Regional Suppliers',
@@ -16,13 +35,7 @@ function buildDefaultSources(weatherSourceLabel: string): ScenarioDataSource[] {
       tag: 'Simulated',
       detail: '12 relief sites, 6 trucks, 3 Regional Suppliers',
     },
-    {
-      dataset: 'Historical Rainfall Replay',
-      source: 'Open-Meteo Historical Weather Archive',
-      year: '2024',
-      tag: 'real',
-      detail: weatherSourceLabel,
-    },
+    weatherSource,
     {
       dataset: 'Unit Demand Constants',
       source: 'Planning Assumptions (src/config/demand.ts)',
@@ -70,9 +83,12 @@ export function DataTab({
   weatherSourceLabel,
   dataSources,
   dischargeTimeline,
+  isLiveMode = false,
 }: DataTabProps) {
   const sources =
-    dataSources && dataSources.length > 0 ? dataSources : buildDefaultSources(weatherSourceLabel);
+    !isLiveMode && dataSources && dataSources.length > 0
+      ? dataSources
+      : buildDefaultSources(weatherSourceLabel, isLiveMode);
 
   return (
     <section className="space-y-grid-2">
@@ -91,9 +107,11 @@ export function DataTab({
                 className={`font-mono text-[10px] px-1.5 py-0.5 rounded-sm border ${
                   ds.tag === 'real'
                     ? 'bg-success-container text-on-success-container border-success/40'
-                    : ds.tag === 'estimate'
-                      ? 'bg-warning-container text-on-warning-container border-warning/40'
-                      : 'bg-surface-elevated text-on-surface-muted border-outline'
+                    : ds.tag === 'live'
+                      ? 'bg-primary-container text-primary border-primary/40'
+                      : ds.tag === 'estimate'
+                        ? 'bg-warning-container text-on-warning-container border-warning/40'
+                        : 'bg-surface-elevated text-on-surface-muted border-outline'
                 }`}
               >
                 {ds.tag} ({ds.year})

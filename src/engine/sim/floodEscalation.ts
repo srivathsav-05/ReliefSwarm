@@ -62,10 +62,11 @@ export function enqueueBlockedTruck(params: {
   const { truck, prevState, flood, origRemainingMin, commanderQueue, geminiCache, emitAgentEvent } =
     params;
   const leg = truck.activeLeg!;
+  const routeLabel = `${leg.fromLabel} -> ${leg.toLabel}`;
   emitAgentEvent(
     'route',
     'Route Safety',
-    `BLOCKED: ${truck.name} leg ${leg.routeKey} hits ${flood.name} with no safe cached detour. Escalating to Human Commander.`
+    `BLOCKED: ${truck.name} leg ${routeLabel} hits ${flood.name} with no safe cached detour. Escalating to Human Commander.`
   );
   if (truck.status !== 'holding') truck.resumeStatus = truck.status;
   truck.status = 'holding';
@@ -93,7 +94,7 @@ export function enqueueBlockedTruck(params: {
     remainingWallSec: COMMANDER_TIMEOUT_WALL_SEC,
     truckId: truck.id,
     truckName: truck.name,
-    reason: `Route ${leg.routeKey} blocked by ${flood.name}`,
+    reason: `Route ${routeLabel} blocked by ${flood.name}`,
     mode: 'reroute',
     confidence: conf,
     primaryOption: blockedAlt,
@@ -105,7 +106,7 @@ export function enqueueBlockedTruck(params: {
     safestAction: 'reject',
     advisoryText:
       geminiCache?.advisories.high_risk ??
-      `All cached routes for ${leg.routeKey} intersect ${flood.name}. Reject to hold safely without entering the flood zone.`,
+      `All cached routes for ${routeLabel} intersect ${flood.name}. Reject to hold safely without entering the flood zone.`,
   });
 }
 

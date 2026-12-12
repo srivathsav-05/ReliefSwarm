@@ -59,13 +59,27 @@ function CommanderDockHeader({
   remainingQueued: number;
   secondsLeft: number;
 }) {
+  const isSimulated = /\(Simulated\)\s*$/i.test(truckName);
+  const shortTruckName = truckName.replace(/\s*\(Simulated\)\s*$/i, '');
   return (
     <div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-1.5 min-w-0">
         <ShieldAlert className="w-4 h-4 text-warning shrink-0" />
-        <h2 id="commander-dock-title" className="font-title text-title-sm text-on-surface truncate">
-          Human Commander: {truckName}
+        <h2
+          id="commander-dock-title"
+          title={`Human Commander: ${truckName}`}
+          className="font-title text-title-sm text-on-surface truncate"
+        >
+          Human Commander: {shortTruckName}
         </h2>
+        {isSimulated && (
+          <span
+            title="Simulated fleet vehicle"
+            className="font-mono text-[10px] px-1 py-0.5 rounded-sm bg-surface-elevated border border-outline text-on-surface-muted shrink-0"
+          >
+            Sim
+          </span>
+        )}
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
         {remainingQueued > 0 && (

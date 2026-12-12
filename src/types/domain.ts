@@ -243,6 +243,7 @@ export interface GeminiParsedOrder {
   quantity: number;
   urgent: boolean;
   note: string;
+  unitNote?: string;
   source: 'gemini' | 'cache' | 'parser';
 }
 
@@ -292,7 +293,7 @@ export interface ScenarioDataSource {
   dataset: string;
   source: string;
   year: string;
-  tag: 'real' | 'estimate' | 'Simulated';
+  tag: 'real' | 'estimate' | 'Simulated' | 'live';
   detail: string;
 }
 

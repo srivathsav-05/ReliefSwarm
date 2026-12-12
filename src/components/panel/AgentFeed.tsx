@@ -28,7 +28,9 @@ export const AgentFeed = memo(function AgentFeed({ feed }: { feed: AgentFeedEntr
         <span className="font-label text-section-label uppercase text-on-surface-muted">
           Agent Negotiation Feed
         </span>
-        <span className="font-mono text-mono-sm text-on-surface-muted">{feed.length} events</span>
+        <span className="font-mono text-mono-sm text-on-surface-muted">
+          {feed.length} {feed.length === 1 ? 'event' : 'events'}
+        </span>
       </div>
 
       {feed.length === 0 ? (

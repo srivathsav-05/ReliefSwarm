@@ -78,7 +78,7 @@ function DecisionBody({ currentDecision }: { currentDecision: DecisionCardModel 
               key={`${alt.orderId}_${alt.supplierId}`}
               className="flex items-center justify-between text-[11px] font-mono text-on-surface-muted bg-surface-panel px-2 py-1 rounded-sm border border-outline"
             >
-              <span className="truncate pr-2">
+              <span title={`${alt.siteName} (${alt.siteTier})`} className="truncate pr-2">
                 {alt.siteName} ({alt.siteTier})
               </span>
               <span className="shrink-0">

@@ -42,11 +42,14 @@ interface RightPanelProps {
   onSubmitFloodPhoto?: (base64Data: string, mimeType: string, fileName: string) => Promise<void>;
   liveStatusText?: string | null;
   liveFeed?: LiveHazardsFeed | null;
+  isLiveMode?: boolean;
   liveRefreshing?: boolean;
   liveNextUpdateSec?: number | null;
   onRefreshLive?: () => void;
   selectedGdacsId?: string | null;
   onSelectGdacsEvent?: (ev: LiveGdacsAlert) => void;
+  gpsNotice?: string | null;
+  onDismissGpsNotice?: () => void;
 }
 
 function useResetScrollOnTabChange(
@@ -58,20 +61,48 @@ function useResetScrollOnTabChange(
   }, [ref, activeTab]);
 }
 
-function RightPanelBody(props: RightPanelProps) {
+function GpsNoticeBanner({
+  gpsNotice,
+  onDismiss,
+}: {
+  gpsNotice?: string | null;
+  onDismiss?: () => void;
+}) {
+  if (!gpsNotice) return null;
+  return (
+    <div
+      role="status"
+      className="px-grid-2 py-1.5 bg-warning-container border-b border-warning/40 text-[11px] font-mono text-on-warning-container flex items-center justify-between gap-2 shrink-0"
+    >
+      <span>{gpsNotice}</span>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss GPS dropout notice"
+          className="px-1.5 py-0.5 rounded-sm border border-warning/40 hover:bg-surface/40 shrink-0"
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OverviewTabContent({
+  props,
+  intakePlaceholder,
+}: {
+  props: RightPanelProps;
+  intakePlaceholder: string;
+}) {
   const {
     state,
     onlineMode,
     onSubmitNeed,
     lastIntakeNotice,
     benchmarkReport,
-    benchmarkRunning,
-    benchmarkProgress,
-    onRunBenchmark,
-    activeTab,
     onTabChange,
-    dataSources,
-    dischargeTimeline,
     onSubmitVoiceAudio,
     onSubmitFloodPhoto,
     liveStatusText,
@@ -81,8 +112,48 @@ function RightPanelBody(props: RightPanelProps) {
     selectedGdacsId = null,
     onSelectGdacsEvent,
   } = props;
+  return (
+    <>
+      {liveFeed && onRefreshLive && (
+        <LiveHazardsCard
+          feed={liveFeed}
+          refreshing={liveRefreshing}
+          onRefresh={onRefreshLive}
+          nextUpdateSec={props.liveNextUpdateSec}
+          selectedEventId={selectedGdacsId}
+          onSelectEvent={onSelectGdacsEvent}
+        />
+      )}
+      <ReportNeedForm
+        onlineMode={onlineMode}
+        lastIntakeNotice={lastIntakeNotice}
+        liveStatusText={liveStatusText}
+        placeholderExample={intakePlaceholder}
+        onSubmitNeed={onSubmitNeed}
+        onSubmitVoiceAudio={onSubmitVoiceAudio}
+        onSubmitFloodPhoto={onSubmitFloodPhoto}
+      />
+      <DecisionCard decisions={state.decisions} />
+      <AgentFeed feed={state.feed} />
+      <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
+    </>
+  );
+}
+
+function RightPanelBody(props: RightPanelProps) {
+  const {
+    state,
+    benchmarkReport,
+    benchmarkRunning,
+    benchmarkProgress,
+    onRunBenchmark,
+    activeTab,
+    dataSources,
+    dischargeTimeline,
+  } = props;
   const tabPanelRef = useRef<HTMLDivElement | null>(null);
   useResetScrollOnTabChange(tabPanelRef, activeTab);
+  const intakePlaceholder = `${state.sites[0]?.name ?? 'Singh Nagar'}, 150 people, water`;
   return (
     <div
       ref={tabPanelRef}
@@ -93,29 +164,7 @@ function RightPanelBody(props: RightPanelProps) {
       className="flex-1 overflow-y-auto p-grid-2 space-y-grid-2"
     >
       {activeTab === 'overview' && (
-        <>
-          {liveFeed && onRefreshLive && (
-            <LiveHazardsCard
-              feed={liveFeed}
-              refreshing={liveRefreshing}
-              onRefresh={onRefreshLive}
-              nextUpdateSec={props.liveNextUpdateSec}
-              selectedEventId={selectedGdacsId}
-              onSelectEvent={onSelectGdacsEvent}
-            />
-          )}
-          <ReportNeedForm
-            onlineMode={onlineMode}
-            lastIntakeNotice={lastIntakeNotice}
-            liveStatusText={liveStatusText}
-            onSubmitNeed={onSubmitNeed}
-            onSubmitVoiceAudio={onSubmitVoiceAudio}
-            onSubmitFloodPhoto={onSubmitFloodPhoto}
-          />
-          <DecisionCard decisions={state.decisions} />
-          <AgentFeed feed={state.feed} />
-          <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
-        </>
+        <OverviewTabContent props={props} intakePlaceholder={intakePlaceholder} />
       )}
       {activeTab === 'orders' && <OrdersTab orders={state.orders} />}
       {activeTab === 'suppliers' && <SuppliersTab suppliers={state.suppliers} />}
@@ -133,6 +182,7 @@ function RightPanelBody(props: RightPanelProps) {
           weatherSourceLabel={state.weatherSourceLabel}
           dataSources={dataSources}
           dischargeTimeline={dischargeTimeline}
+          isLiveMode={props.isLiveMode}
         />
       )}
     </div>
@@ -192,6 +242,7 @@ export function RightPanel(props: RightPanelProps) {
           {autoPlayStage}
         </div>
       )}
+      <GpsNoticeBanner gpsNotice={props.gpsNotice} onDismiss={props.onDismissGpsNotice} />
       <WeatherBar
         onlineMode={onlineMode}
         liveWeatherEnabled={liveWeatherEnabled}

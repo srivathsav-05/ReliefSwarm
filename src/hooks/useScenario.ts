@@ -97,6 +97,8 @@ async function loadVijayawadaOrLive(params: {
       params.setLoadingReplay(false);
     }
   } else {
+    params.setOnlineMode(false);
+    params.setLiveWeatherEnabled(false);
     params.setLiveFeed(null);
     params.setLiveStatusText(null);
   }
@@ -158,6 +160,8 @@ export function useScenario(params: UseScenarioParams) {
     const pack = await fetchReplayPack(choice);
     setLoadingReplay(false);
     if (!pack) return;
+    params.setOnlineMode(false);
+    params.setLiveWeatherEnabled(false);
     setScenarioChoice(choice);
     setActiveScenario(pack);
     snapshotRef.current = pack.routes;

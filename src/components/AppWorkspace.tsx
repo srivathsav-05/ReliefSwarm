@@ -109,11 +109,14 @@ function buildPanelProps(
     onSubmitFloodPhoto: intake.handleSubmitFloodPhoto,
     liveStatusText: live.liveStatusText,
     liveFeed: isLiveMode ? live.liveFeed : null,
+    isLiveMode,
     liveRefreshing: live.liveRefreshing,
     liveNextUpdateSec: isLiveMode ? (props.liveNextUpdateSec ?? null) : null,
     onRefreshLive,
     selectedGdacsId: scenario.selectedGdacsId,
     onSelectGdacsEvent,
+    gpsNotice: props.commander.gpsNotice,
+    onDismissGpsNotice: props.commander.clearGpsNotice,
   };
 }
 

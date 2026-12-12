@@ -20,7 +20,14 @@ export const WeatherBar = memo(function WeatherBar({
     <div className="px-grid-2 py-1.5 bg-surface border-b border-outline flex items-center justify-between gap-2 text-[11px] shrink-0">
       <div className="flex items-center gap-1.5 text-on-surface-muted min-w-0">
         <CloudRain className="w-3.5 h-3.5 text-agent-weather shrink-0" />
-        <span className="truncate">
+        <span
+          title={
+            liveWeatherEnabled && onlineMode
+              ? 'Rainfall: Live (Open-Meteo current)'
+              : weatherSourceLabel
+          }
+          className="truncate"
+        >
           {liveWeatherEnabled && onlineMode
             ? 'Rainfall: Live (Open-Meteo current)'
             : weatherSourceLabel}

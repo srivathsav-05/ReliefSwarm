@@ -58,8 +58,11 @@ async function submitNeedTextOrder(params: {
     return false;
   }
   params.setSimState((prev) => addAdHocOrder(prev, result.order));
+  const detail = result.order.unitNote
+    ? result.order.unitNote
+    : `${result.order.peopleCount} people${result.order.urgent ? ', urgent' : ''}`;
   params.setLastIntakeNotice(
-    `Added order (${result.order.source}): ${result.order.siteName}, ${result.order.quantity} ${result.order.item} (${result.order.peopleCount} people${result.order.urgent ? ', urgent' : ''})`
+    `Added order (${result.order.source}): ${result.order.siteName}, ${result.order.quantity} ${result.order.item} (${detail})`
   );
   return true;
 }
@@ -107,8 +110,9 @@ export function useIntake({
       return { ok: false, transcript: result.transcript };
     }
     setSimState((prev) => addAdHocOrder(prev, result.parsed));
+    const unitSuffix = result.parsed.unitNote ? ` (${result.parsed.unitNote})` : '';
     setLastIntakeNotice(
-      `Voice order (${result.parsed.source}): "${result.transcript}" -> ${result.parsed.siteName}, ${result.parsed.quantity} ${result.parsed.item}`
+      `Voice order (${result.parsed.source}): "${result.transcript}" -> ${result.parsed.siteName}, ${result.parsed.quantity} ${result.parsed.item}${unitSuffix}`
     );
     return { ok: true, transcript: result.transcript };
   };

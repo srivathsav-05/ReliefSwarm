@@ -6,6 +6,7 @@ interface ReportNeedFormProps {
   onlineMode: boolean;
   lastIntakeNotice: string | null;
   liveStatusText?: string | null;
+  placeholderExample?: string;
   onSubmitNeed: (text: string) => Promise<boolean | void>;
   onSubmitVoiceAudio?: (
     base64Data: string,
@@ -235,6 +236,7 @@ export function ReportNeedForm({
   onlineMode,
   lastIntakeNotice,
   liveStatusText,
+  placeholderExample = 'Singh Nagar, 150 people, water',
   onSubmitNeed,
   onSubmitVoiceAudio,
   onSubmitFloodPhoto,
@@ -274,7 +276,7 @@ export function ReportNeedForm({
           maxLength={500}
           autoComplete="off"
           aria-describedby="report-need-help"
-          placeholder="Singh Nagar shelter, 300 people, urgent water"
+          placeholder={placeholderExample}
           className="flex-1 min-w-[220px] h-8 px-2 rounded-sm bg-surface-panel border border-outline-strong text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-primary"
         />
         {onSubmitFloodPhoto && (

@@ -1,6 +1,6 @@
-import { computeDemandQuantity } from '../../config/demand';
 import type { GeminiParsedOrder, ReliefSite, SupplyItem } from '../../types/domain';
 import { matchKnownSite, parseReliefNeedInput } from './text';
+import { extractContainerSpec, resolveContainerDemand } from './units';
 
 export type VoiceOrderResult =
   | { ok: true; transcript: string; parsed: GeminiParsedOrder }
@@ -12,6 +12,38 @@ function extractVoiceTranscript(obj: Record<string, unknown>): string {
   return typeof obj.transcript === 'string' && obj.transcript.trim().length > 0
     ? obj.transcript.trim().replace(/\u2014/g, '-')
     : '';
+}
+
+function buildValidatedVoiceOrder(params: {
+  matchedSite: ReliefSite;
+  validItem: SupplyItem;
+  peopleCount: number;
+  urgent: boolean;
+  transcript: string;
+}): VoiceOrderResult {
+  const { matchedSite, validItem, peopleCount, urgent, transcript } = params;
+  const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
+  const { quantity, unitNote } = resolveContainerDemand({
+    containerSpec: extractContainerSpec(finalTranscript),
+    item: validItem,
+    peopleCount,
+    urgent,
+  });
+  return {
+    ok: true,
+    transcript: finalTranscript,
+    parsed: {
+      siteId: matchedSite.id,
+      siteName: matchedSite.name,
+      item: validItem,
+      peopleCount,
+      quantity,
+      urgent,
+      note: unitNote ? `Voice (${finalTranscript}) | ${unitNote}` : `Voice (${finalTranscript})`,
+      unitNote: unitNote ?? undefined,
+      source: 'gemini',
+    },
+  };
 }
 
 function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): VoiceOrderResult {
@@ -41,21 +73,13 @@ function validateVoiceJson(obj: Record<string, unknown>, sites: ReliefSite[]): V
     };
   }
 
-  const finalTranscript = transcript || `${matchedSite.name}, ${peopleCount} people, ${validItem}`;
-  return {
-    ok: true,
-    transcript: finalTranscript,
-    parsed: {
-      siteId: matchedSite.id,
-      siteName: matchedSite.name,
-      item: validItem,
-      peopleCount,
-      quantity: computeDemandQuantity(validItem, peopleCount, obj.urgent),
-      urgent: obj.urgent,
-      note: `Voice (${finalTranscript})`,
-      source: 'gemini',
-    },
-  };
+  return buildValidatedVoiceOrder({
+    matchedSite,
+    validItem,
+    peopleCount,
+    urgent: obj.urgent,
+    transcript,
+  });
 }
 
 async function tryFallbackTranscript(params: {
