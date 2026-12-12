@@ -25,7 +25,13 @@ export function isNearAndhraPradesh(lat: number, lng: number, country: string): 
 function formatFetchedTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--';
-  return d.toISOString().slice(11, 16) + ' UTC';
+  const hhmm = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+  return `${hhmm} IST`;
 }
 
 function formatDateRange(fromDate: string, toDate: string): string {

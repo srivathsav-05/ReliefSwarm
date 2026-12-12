@@ -21,6 +21,17 @@ function buildScenarioLabel(activeScenario: ScenarioPack | null, choice: Scenari
   return choice === 'live-andhra' ? 'Live: Andhra Hazards' : 'Vijayawada (Simulated)';
 }
 
+function formatIstHhMm(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
 function buildScenarioFooterText(
   activeScenario: ScenarioPack | null,
   choice: ScenarioChoiceId,
@@ -30,8 +41,8 @@ function buildScenarioFooterText(
     return 'Census 2011 + Open-Meteo (2023) + GloFAS + OSM Overpass | Fleet & stock: Simulated';
   }
   if (choice === 'live-andhra') {
-    const hhmm = fetchedAt ? new Date(fetchedAt).toISOString().slice(11, 16) : '--:--';
-    return `Live data: Open-Meteo, GloFAS, GDACS, fetched ${hhmm}`;
+    const hhmm = fetchedAt ? formatIstHhMm(fetchedAt) : '--:--';
+    return `Live data: Open-Meteo, GloFAS, GDACS, fetched ${hhmm} IST`;
   }
   return undefined;
 }
