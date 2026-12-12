@@ -16,6 +16,8 @@ Scenarios & Modes (Event Picker):
 
 ## Agent Architecture
 
+Agents are deterministic by design: Gemini only parses intake and explains decisions; it never computes routes, scores or assignments, so every dispatch is reproducible and auditable.
+
 ```mermaid
 flowchart LR
   Feeds["Data Feeds (Open-Meteo, GloFAS, GDACS, GPS, Intake)"] --> Bus["In-Tick Message Bus (src/agents/bus.ts)"]
@@ -24,24 +26,24 @@ flowchart LR
   Bus --> Safety["Route Safety Agent (src/agents/routeSafetyAgent.ts)"]
   Weather --> Bus
   Triage --> Bus
-  Safety -->|"approve / veto / counter_propose"| Bus
+  Safety -->|"approve / veto"| Bus
   Bus --> Dispatcher["Dispatcher Agent (src/agents/dispatcherAgent.ts)"]
   Dispatcher -->|"confidence >= 0.75 & clear"| Trucks["Truck Fleet Dispatch"]
-  Dispatcher -->|"confidence < 0.75 or hazard"| Commander["Human Commander Gate (20 s timeout)"]
+  Dispatcher -->|"counter_propose / escalate / drop"| Commander["Human Commander Gate (20 s timeout)"]
   Commander -->|"Approve / Reroute / Reject"| Trucks
 ```
 
 ## How it maps to the problem statement
 
-| Requirement                                          | Implementation                                                                                                                                                                                                           |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Continuously monitor weather                         | Weather & Hazard Agent (`src/agents/weatherHazardAgent.ts`) posts `HazardUpdate` every 10 sim min from Open-Meteo rainfall/GloFAS snapshots, or auto-refreshes every 5 min in Live mode (`src/hooks/useLiveHazards.ts`). |
-| Monitor vehicle locations                            | 6 trucks report simulated GPS every 30 sim seconds via `src/engine/sim/telemetry.ts` and move along real road geometry (`src/engine/sim/movement.ts`). GPS Dropout lowers data freshness and confidence.                 |
-| Identify available supplies from regional suppliers  | Supply & Triage Agent (`src/agents/supplyTriageAgent.ts`) tracks Regional Supplier stock and reservations with hospital-first scarcity caps (`src/engine/sim/scarcity.ts`).                                              |
-| Determine safe delivery routes around affected areas | Route Safety Agent (`src/agents/routeSafetyAgent.ts`) issues `approve`, `veto`, or `counter_propose` messages using cached ORS routes and flood-avoiding variants (`src/engine/floodReroute.ts`).                        |
-| Autonomously coordinate relief orders and deliveries | Dispatcher Agent (`src/agents/dispatcherAgent.ts`) reconciles vetoes via the in-tick bus (`src/agents/bus.ts`) over Hungarian + multi-stop assignments (`src/engine/hungarian.ts`, `src/engine/sim/planning.ts`).        |
-| Collaborative network of specialised AI agents       | Four-role agent bus (`src/agents/`) generates the Agent Negotiation Feed and per-card negotiation threads. Gemini parses typed, voice (`voice_intake`), and photo (`photo_hazard`) inputs (`src/engine/intake/`).        |
-| Human oversight                                      | Dispatches with confidence below 0.75, GPS dropout, or routes near a hazard escalate to the Human Commander queue (`src/engine/sim/commander.ts`) with a 20 s auto-safest timeout.                                       |
+| Requirement                                          | Implementation                                                                                                                                                                                                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Continuously monitor weather                         | Weather & Hazard Agent (`src/agents/weatherHazardAgent.ts`) posts `HazardUpdate` every 10 sim min from Open-Meteo rainfall/GloFAS snapshots, or auto-refreshes every 5 min in Live mode (`src/hooks/useLiveHazards.ts`).                               |
+| Monitor vehicle locations                            | 6 trucks report simulated GPS every 30 sim seconds via `src/engine/sim/telemetry.ts` and move along real road geometry (`src/engine/sim/movement.ts`). GPS Dropout lowers data freshness and confidence.                                               |
+| Identify available supplies from regional suppliers  | Supply & Triage Agent (`src/agents/supplyTriageAgent.ts`) tracks Regional Supplier stock and reservations with hospital-first scarcity caps (`src/engine/sim/scarcity.ts`).                                                                            |
+| Determine safe delivery routes around affected areas | Route Safety Agent (`src/agents/routeSafetyAgent.ts`) issues `approve` or `veto` messages using cached ORS routes and flood-avoiding variants (`src/engine/floodReroute.ts`); Dispatcher answers a veto with `counter_propose`, `escalate`, or `drop`. |
+| Autonomously coordinate relief orders and deliveries | Dispatcher Agent (`src/agents/dispatcherAgent.ts`) reconciles vetoes via the in-tick bus (`src/agents/bus.ts`) over Hungarian + multi-stop assignments (`src/engine/hungarian.ts`, `src/engine/sim/planning.ts`).                                      |
+| Collaborative network of specialised AI agents       | Four-role agent bus (`src/agents/`) generates the Agent Negotiation Feed and per-card negotiation threads. Gemini parses typed, voice (`voice_intake`), and photo (`photo_hazard`) inputs (`src/engine/intake/`).                                      |
+| Human oversight                                      | Dispatches with confidence below 0.75, GPS dropout, or routes near a hazard escalate to the Human Commander queue (`src/engine/sim/commander.ts`) with a 20 s auto-safest timeout.                                                                     |
 
 ## Design principles
 
@@ -105,12 +107,12 @@ GEMINI_API_KEY=   # Google Gemini, used by the /api/gemini proxy
 
 ## Deployment
 
-Vercel: the static build plus two serverless functions in `api/`. Set `ORS_API_KEY` and `GEMINI_API_KEY` as Vercel environment variables. Keys never reach the browser.
+Vercel: the static build plus four serverless functions in `api/` (`gemini`, `ors`, `live-hazards`, `health`). Set `ORS_API_KEY` and `GEMINI_API_KEY` as Vercel environment variables. Keys never reach the browser.
 
 ## Security
 
 - API keys stay server-side; the Gemini key is sent in a request header, never in a URL.
-- The `/api` proxy validates every request: JSON body under 64 KB for text tasks (bounded 1.5 MB media payload only for `photo_hazard` and `voice_intake`), coordinates only inside the Vijayawada operating area, at most 5 waypoints, small avoid polygons, an allow-list of AI tasks (`parse_order`, `decision_why`, `advisory`, `photo_hazard`, `voice_intake`), prompts under 500 characters.
+- The `/api` proxy validates every request: JSON body under 64 KB for text tasks (bounded 1.5 MB media payload only for `photo_hazard` and `voice_intake`), coordinates only inside the active scenario's operating area (Vijayawada or Nellore), at most 5 waypoints, small avoid polygons, an allow-list of AI tasks (`parse_order`, `decision_why`, `advisory`, `photo_hazard`, `voice_intake`), prompts under 500 characters.
 - Rate limits: ORS 20/min and 300/day, Gemini 10/min and 200/day, 5/min per IP. Over the limit the app falls back to cached data.
 - Field text is passed to the model as untrusted data, and model output is schema-validated before the engine uses it.
 - Upstream error text is never echoed to clients. Responses are `no-store`.

@@ -63,7 +63,7 @@ export interface RouteAssessmentMessage extends BaseAgentMessage {
   from: 'route';
   truckId: string;
   orderId: string;
-  verdict: 'approve' | 'veto' | 'counter_propose';
+  verdict: 'approve' | 'veto';
   reason: string;
   threadKey: string;
 }

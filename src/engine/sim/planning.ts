@@ -54,8 +54,8 @@ export function markBlockedOrders(params: {
         ord.status = 'blocked';
         ord.blockedReason = `cut off by ${blockingName}`;
         emitAgentEvent(
-          'dispatcher',
-          'Dispatcher',
+          'route',
+          'Route Safety',
           `Order ${ord.id} (${ord.siteName}) marked blocked: ${ord.blockedReason}.`
         );
       }
