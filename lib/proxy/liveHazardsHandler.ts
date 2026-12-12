@@ -290,10 +290,14 @@ export async function handleLiveHazardsProxy(params: {
   const floodUrl = `https://flood-api.open-meteo.com/v1/flood?latitude=${centerLat}&longitude=${centerLng}&daily=river_discharge&forecast_days=2`;
   const gdacsUrl = `https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH?eventlist=FL,TC&alertlevel=Orange;Red&fromdate=${fromDateParam}&todate=${toDateParam}`;
 
+  const upstreamHeaders = {
+    Accept: 'application/json',
+    'User-Agent': 'ReliefSwarm/1.0 (+https://reliefswarm-nine.vercel.app)',
+  };
   const [wxRes, flRes, gdRes] = await Promise.allSettled([
-    doFetch(weatherUrl, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
-    doFetch(floodUrl, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
-    doFetch(gdacsUrl, { signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
+    doFetch(weatherUrl, { headers: upstreamHeaders, signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
+    doFetch(floodUrl, { headers: upstreamHeaders, signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
+    doFetch(gdacsUrl, { headers: upstreamHeaders, signal: AbortSignal.timeout(FEED_TIMEOUT_MS) }),
   ]);
 
   const [rain, dischargeM3s, gdacs] = await Promise.all([

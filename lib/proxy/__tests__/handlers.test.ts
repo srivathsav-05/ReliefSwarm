@@ -10,7 +10,7 @@ import {
   validateOrsBody,
 } from '../handlers';
 import { resetRateLimitersForTest } from '../rateLimit';
-import { createPostHandler, type ApiResponse } from '../vercelHandler';
+import { createGetOrPostHandler, createPostHandler, type ApiResponse } from '../vercelHandler';
 
 const GGH: [number, number] = [80.6295, 16.5128];
 const AUTONAGAR: [number, number] = [80.678, 16.4985];
@@ -372,5 +372,43 @@ describe('createPostHandler (Vercel adapter)', () => {
     );
     expect(run).toHaveBeenCalledWith({ ip: '1.2.3.4', body: { a: 1 } });
     expect(c.out.code).toBe(200);
+  });
+});
+
+describe('createGetOrPostHandler (Live Hazards edge cache)', () => {
+  function mockRes() {
+    const headers: Record<string, string> = {};
+    const res: ApiResponse = {
+      status() {
+        return res;
+      },
+      json() {},
+      setHeader(name, value) {
+        headers[name] = value;
+      },
+    };
+    return { res, headers };
+  }
+
+  it('edge-caches a clean 200 feed', async () => {
+    const handler = createGetOrPostHandler(async () => ({ status: 200, body: { errors: [] } }));
+    const r = mockRes();
+    await handler({ method: 'GET', headers: {} }, r.res);
+    expect(r.headers['Cache-Control']).toContain('s-maxage=300');
+  });
+
+  it('never caches a partial feed with upstream errors or a non-200 result', async () => {
+    const partial = createGetOrPostHandler(async () => ({
+      status: 200,
+      body: { errors: ['GDACS timed out'] },
+    }));
+    const a = mockRes();
+    await partial({ method: 'GET', headers: {} }, a.res);
+    expect(a.headers['Cache-Control']).toBe('no-store');
+
+    const failed = createGetOrPostHandler(async () => ({ status: 502, body: { error: 'x' } }));
+    const b = mockRes();
+    await failed({ method: 'GET', headers: {} }, b.res);
+    expect(b.headers['Cache-Control']).toBe('no-store');
   });
 });

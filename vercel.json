@@ -1,6 +1,7 @@
 {
   "functions": {
-    "api/gemini.ts": { "maxDuration": 60 }
+    "api/gemini.ts": { "maxDuration": 60 },
+    "api/live-hazards.ts": { "maxDuration": 25 }
   },
   "headers": [
     {
@@ -18,12 +19,6 @@
           "value": "camera=(), microphone=(self), geolocation=(), payment=()"
         },
         { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains" }
-      ]
-    },
-    {
-      "source": "/api/live-hazards",
-      "headers": [
-        { "key": "Cache-Control", "value": "public, s-maxage=300, stale-while-revalidate=60" }
       ]
     },
     {

@@ -81,7 +81,7 @@ Requirements: Node.js 18 or newer.
 ```bash
 npm install
 npm run dev          # http://localhost:5173, works offline from committed snapshots
-npm test             # 102 tests across 16 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
+npm test             # 106 tests across 17 files: engine, golden snapshots, Nellore replay, multimodal, API security, accessibility
 npm run test:coverage
 npm run typecheck
 npm run lint
@@ -93,7 +93,7 @@ npm run build
 
 - **ESLint** (`eslint.config.js`): enforces `max-lines` (400), `max-lines-per-function` (80), `complexity` (15), `@typescript-eslint/no-explicit-any`, `no-console` (warn/error only), `eqeqeq`, and `prefer-const`, plus `react-hooks` and `jsx-a11y`.
 - **Prettier**: checked in CI with `npm run format:check`.
-- **Tests**: 102 tests across 16 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
+- **Tests**: 106 tests across 17 files (`npm test`), including golden regression snapshots, multi-agent bus negotiation, Nellore replay, multimodal validation, proxy security, and axe-core accessibility checks. Coverage via `npm run test:coverage`.
 - **CI**: `.github/workflows/ci.yml` runs `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, and `npm run build` on every push and pull request.
 
 Optional keys for Online mode and re-fetching snapshots (copy `.env.example` to `.env`):

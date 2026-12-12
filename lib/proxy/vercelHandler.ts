@@ -34,6 +34,12 @@ export function createPostHandler(
   };
 }
 
+/** True only for a clean 200: a partial feed (any upstream errors) must not be edge-cached. */
+export function isCacheableResult(result: { status: number; body: unknown }): boolean {
+  if (result.status !== 200) return false;
+  const errors = (result.body as { errors?: unknown } | null)?.errors;
+  return !(Array.isArray(errors) && errors.length > 0);
+}
 export function createGetOrPostHandler(
   run: (args: { ip: string; body: unknown }) => Promise<ProxyResponse>,
   cacheControl = 'public, s-maxage=300, stale-while-revalidate=60'
@@ -57,7 +63,7 @@ export function createGetOrPostHandler(
       ip: extractClientIp(req.headers),
       body: req.method === 'GET' ? {} : req.body,
     });
-    res.setHeader?.('Cache-Control', result.status === 200 ? cacheControl : 'no-store');
+    res.setHeader?.('Cache-Control', isCacheableResult(result) ? cacheControl : 'no-store');
     res.status(result.status).json(result.body);
   };
 }
