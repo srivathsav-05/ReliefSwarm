@@ -124,27 +124,31 @@ function OverviewTabContent({
           onSelectEvent={onSelectGdacsEvent}
         />
       )}
-      {props.isLiveMode && state.orders.length === 0 && (
+      {props.isLiveMode ? (
         <div
           role="status"
-          className="rounded bg-surface border border-outline px-grid-2 py-1.5 text-[11px] font-mono text-on-surface-muted"
+          className="rounded bg-surface border border-outline px-grid-2 py-2 text-[11px] font-mono text-on-surface-muted leading-relaxed"
         >
-          Live monitoring standby: 0 simulated orders. Report a need below or inject a flood to test
-          dispatch under current weather.
+          Live Andhra Pradesh Monitor: Watching Open-Meteo, GloFAS, and GDACS across AP. Simulated
+          shelters, trucks, and orders are hidden while AP is calm. Switch to Vijayawada (2024) or
+          Nellore (2023) in the top bar to run flood dispatch simulations.
         </div>
+      ) : (
+        <>
+          <ReportNeedForm
+            onlineMode={onlineMode}
+            lastIntakeNotice={lastIntakeNotice}
+            liveStatusText={liveStatusText}
+            placeholderExample={intakePlaceholder}
+            onSubmitNeed={onSubmitNeed}
+            onSubmitVoiceAudio={onSubmitVoiceAudio}
+            onSubmitFloodPhoto={onSubmitFloodPhoto}
+          />
+          <DecisionCard decisions={state.decisions} />
+          <AgentFeed feed={state.feed} />
+          <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
+        </>
       )}
-      <ReportNeedForm
-        onlineMode={onlineMode}
-        lastIntakeNotice={lastIntakeNotice}
-        liveStatusText={liveStatusText}
-        placeholderExample={intakePlaceholder}
-        onSubmitNeed={onSubmitNeed}
-        onSubmitVoiceAudio={onSubmitVoiceAudio}
-        onSubmitFloodPhoto={onSubmitFloodPhoto}
-      />
-      <DecisionCard decisions={state.decisions} />
-      <AgentFeed feed={state.feed} />
-      <BenchmarkPreview benchmarkReport={benchmarkReport} onTabChange={onTabChange} />
     </>
   );
 }

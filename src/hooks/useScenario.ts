@@ -80,6 +80,11 @@ async function loadVijayawadaOrLive(params: {
   }
   const fresh = createInitialSimulationState();
   if (params.choice === 'live-andhra') {
+    fresh.sites = [];
+    fresh.suppliers = [];
+    fresh.trucks = [];
+    fresh.orders = [];
+    fresh.weatherReadings = [];
     params.setOnlineMode(true);
     params.setLiveWeatherEnabled(true);
     const pts = (params.vijayawadaWeatherRef.current?.points ?? []).map((p) => ({
@@ -91,7 +96,8 @@ async function loadVijayawadaOrLive(params: {
     params.setLoadingReplay(true);
     try {
       const live = await params.loadLiveAndhraFeed(pts);
-      if (live.weatherReadings?.length) fresh.weatherReadings = live.weatherReadings;
+      const activeRain = (live.weatherReadings ?? []).filter((r) => r.precipitationMm > 0);
+      if (activeRain.length > 0) fresh.weatherReadings = activeRain;
       fresh.weatherSourceLabel = buildLiveSourceLabel(live);
     } finally {
       params.setLoadingReplay(false);

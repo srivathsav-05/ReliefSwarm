@@ -222,7 +222,7 @@ function useSimulationEffects(
 
 /** Manages initial snapshot loading, the simulation tick interval, and run-state controls. */
 export function useSimulationLoop(params: UseSimulationLoopParams) {
-  const { activeScenarioRef, stopAutoPlay } = params;
+  const { activeScenarioRef, isLiveModeRef, stopAutoPlay } = params;
   const [simState, setSimState] = useState<SimulationState>(() => createInitialSimulationState());
   const [snapshot, setSnapshot] = useState<RouteSnapshot | null>(null);
   const [routesStatus, setRoutesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -254,7 +254,15 @@ export function useSimulationLoop(params: UseSimulationLoopParams) {
     },
     handleReset: () => {
       stopAutoPlay();
-      setSimState(createInitialSimulationState(activeScenarioRef.current ?? undefined));
+      const fresh = createInitialSimulationState(activeScenarioRef.current ?? undefined);
+      if (isLiveModeRef?.current) {
+        fresh.sites = [];
+        fresh.suppliers = [];
+        fresh.trucks = [];
+        fresh.orders = [];
+        fresh.weatherReadings = [];
+      }
+      setSimState(fresh);
     },
     handleSpeedChange: (speed: number) =>
       setSimState((prev) => ({ ...prev, speedMultiplier: speed })),

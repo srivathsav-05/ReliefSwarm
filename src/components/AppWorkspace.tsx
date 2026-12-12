@@ -29,6 +29,9 @@ interface AppWorkspaceProps {
   liveNextUpdateSec?: number | null;
 }
 
+const AP_OVERVIEW_CENTER: [number, number] = [15.9129, 79.74];
+const AP_OVERVIEW_ZOOM = 7;
+
 function buildMapProps(
   props: AppWorkspaceProps,
   onSelectGdacsEvent: (ev: { id: string }) => void,
@@ -55,8 +58,8 @@ function buildMapProps(
     weatherSourceLabel,
     onlineMode,
     injectFloodOpen,
-    mapCenter: scenario.activeScenario?.mapCenter,
-    mapZoom: scenario.activeScenario?.mapZoom,
+    mapCenter: isLiveMode ? AP_OVERVIEW_CENTER : scenario.activeScenario?.mapCenter,
+    mapZoom: isLiveMode ? AP_OVERVIEW_ZOOM : scenario.activeScenario?.mapZoom,
     floodShapes: scenario.activeScenario?.floodShapes,
     gdacsEvents: isLiveMode ? live.liveFeed?.gdacsEvents : null,
     selectedGdacsId: scenario.selectedGdacsId,
