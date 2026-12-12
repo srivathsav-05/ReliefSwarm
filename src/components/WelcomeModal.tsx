@@ -10,6 +10,7 @@ interface WelcomeModalProps {
 interface WelcomeStep {
   title: string;
   body: string;
+  goldSuffix?: string;
   note?: string;
 }
 
@@ -24,7 +25,8 @@ const WELCOME_STEPS: readonly WelcomeStep[] = [
   },
   {
     title: '3. Two Disaster Scenarios + Live Monitor',
-    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards (real-time Open-Meteo, GloFAS, and GDACS feeds).',
+    body: 'Switch in the top bar between Vijayawada (2024 flood archive), Nellore Cyclone Michaung (2023 Replay with Census 2011 and GloFAS data), and Live: Andhra Hazards ',
+    goldSuffix: '(real-time Open-Meteo, GloFAS, and GDACS feeds).',
     note: 'Note: the current operating area is focused on Andhra Pradesh in Live mode, and the two disaster simulations cover Vijayawada and Nellore.',
   },
   {
@@ -124,7 +126,12 @@ export function WelcomeModal({ open, onExploreManually, onStartGuidedDemo }: Wel
           </p>
           <div className="rounded bg-surface border border-outline p-3 space-y-1.5">
             <h3 className="font-title text-title-sm text-primary">{step.title}</h3>
-            <p className="text-body-sm text-on-surface leading-relaxed">{step.body}</p>
+            <p className="text-body-sm text-on-surface leading-relaxed">
+              {step.body}
+              {step.goldSuffix && (
+                <span className="text-warning font-medium">{step.goldSuffix}</span>
+              )}
+            </p>
             {step.note && (
               <p className="text-body-sm text-danger font-medium leading-relaxed">{step.note}</p>
             )}
